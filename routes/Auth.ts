@@ -376,7 +376,7 @@ router.post("/reset-password/confirm", async (req: Request, res: Response) => {
         const errorMessage = error instanceof Error ? error.message : "UNKNOWN_ERROR";
 
         switch (errorMessage) {
-            case "INVALID_TOKEN":
+            case "INVALID_TOKEN": 
                 return res.status(400).json({ message: "Link do resetu hasła jest nieprawidłowy." });
             case "EXPIRED_TOKEN":
                 return res.status(400).json({ message: "Link do resetu hasła wygasł. Wygeneruj nową prośbę." });

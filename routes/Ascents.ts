@@ -31,9 +31,9 @@ router.post("/sync-diff", authenticateAccesJWT, async (req: Request, res: Respon
 			FROM przejscia p
 			JOIN drogi d ON d.id_drogi = p.id_drogi 
 			JOIN uzytkownicy u on p.id_uzytkownika = u.id_uzytkownika
-			LEFT JOIN Drogi_sportowe_szczegoly ds ON ds.id_drogi = d.id_drogi AND d.typ_drogi = 'sportowa'
-			LEFT JOIN Trady_szczegoly dt ON dt.id_drogi = d.id_drogi AND d.typ_drogi = 'trad'
-			LEFT JOIN Bouldery_szczegoly db ON db.id_drogi = d.id_drogi AND d.typ_drogi = 'boulder'
+			LEFT JOIN Drogi_sportowe_szczegoly ds ON ds.id_drogi = d.id_drogi AND d.typ_drogi = 'Sport'
+			LEFT JOIN Trady_szczegoly dt ON dt.id_drogi = d.id_drogi AND d.typ_drogi = 'Trad'
+			LEFT JOIN Bouldery_szczegoly db ON db.id_drogi = d.id_drogi AND d.typ_drogi = 'Boulder'
 			WHERE p.id_uzytkownika = $1
 			AND id_przejscia != ALL($2)
 			ORDER BY d.nazwa_drogi ASC;`, [userId, ascentsUUID]
@@ -137,9 +137,9 @@ router.get("/", authenticateAccesJWT, async (req: Request, res: Response) => {
 			FROM przejscia p
 			JOIN drogi d ON d.id_drogi = p.id_drogi 
 			JOIN uzytkownicy u on p.id_uzytkownika = u.id_uzytkownika
-			LEFT JOIN Drogi_sportowe_szczegoly ds ON ds.id_drogi = d.id_drogi AND d.typ_drogi = 'sportowa'
-			LEFT JOIN Trady_szczegoly dt ON dt.id_drogi = d.id_drogi AND d.typ_drogi = 'trad'
-			LEFT JOIN Bouldery_szczegoly db ON db.id_drogi = d.id_drogi AND d.typ_drogi = 'boulder'
+			LEFT JOIN Drogi_sportowe_szczegoly ds ON ds.id_drogi = d.id_drogi AND (d.typ_drogi = 'Sport' OR d.typ_drogi = 'Mixed trad')
+			LEFT JOIN Trady_szczegoly dt ON dt.id_drogi = d.id_drogi AND (d.typ_drogi = 'Trad' OR d.typ_drogi = 'Mixed trad')
+			LEFT JOIN Bouldery_szczegoly db ON db.id_drogi = d.id_drogi AND d.typ_drogi = 'Boluder'
 			WHERE p.id_uzytkownika = $1
 			ORDER BY d.nazwa_drogi ASC;`, [userId]
        );
@@ -214,7 +214,7 @@ router.post("/", authenticateAccesJWT, async (req: Request, res: Response) => {
     const userId = Number((req.user as any)?.id);
     const { data, id_drogi, timeline_data, notatka, nazwa_stylu, id_przejscia } =
         req.body ?? {};
-
+	
     if (!Number.isInteger(userId) || userId <= 0) {
         return res.status(401).json({ message: "Nieprawidłowy użytkownik" });
     }
@@ -343,8 +343,8 @@ router.get("/:ascentId", authenticateAccesJWT, async (req: Request, res: Respons
                 u.login AS username
             FROM Przejscia p
             LEFT JOIN Drogi d ON p.id_drogi = d.id_drogi
-            LEFT JOIN Drogi_sportowe_szczegoly ds ON ds.id_drogi = d.id_drogi AND d.typ_drogi = 'sportowa'
-            LEFT JOIN Trady_szczegoly dt ON dt.id_drogi = d.id_drogi AND d.typ_drogi = 'trad'
+            LEFT JOIN Drogi_sportowe_szczegoly ds ON ds.id_drogi = d.id_drogi AND (d.typ_drogi = 'Sport' OR d.typ_drogi = 'Mixed trad')
+            LEFT JOIN Trady_szczegoly dt ON dt.id_drogi = d.id_drogi AND (d.typ_drogi = 'Trad' OR d.typ_drogi = 'Mixed trad')
             LEFT JOIN Bouldery_szczegoly db ON db.id_drogi = d.id_drogi AND d.typ_drogi = 'boulder'
             LEFT JOIN Uzytkownicy u ON p.id_uzytkownika = u.id_uzytkownika
             WHERE p.id_przejscia = $1`,

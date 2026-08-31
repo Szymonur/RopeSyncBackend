@@ -189,7 +189,7 @@ router.get("/:id", authenticateAccesJWT, async (req: Request, res: Response) => 
                 sek.nazwa_sektoru,
                 r.nazwa_rejonu,
                 COALESCE(ds.skala_linowa, dt.skala_linowa, db.skala_boulderowa) AS skala,
-                ds.dlugosc_drogi,
+                COALESCE(ds.dlugosc_drogi, dt.dlugosc_drogi) AS dlugosc_drogi,
                 ds.liczba_ringow,
                 ds.stanowisko,
                 dt.czy_stanowiska,
@@ -203,7 +203,8 @@ router.get("/:id", authenticateAccesJWT, async (req: Request, res: Response) => 
             LEFT JOIN Drogi_sportowe_szczegoly ds ON d.id_drogi = ds.id_drogi
             LEFT JOIN Trady_szczegoly dt ON d.id_drogi = dt.id_drogi
             LEFT JOIN Bouldery_szczegoly db ON d.id_drogi = db.id_drogi
-            WHERE d.id_drogi = $1;
+			LEFT JOIN Skale_linowe sl ON sl.francuska = COALESCE(ds.skala_linowa, dt.skala_linowa)
+			WHERE d.id_drogi = $1;
         `;
         
         const result = await query(queryText, [routeId]);
@@ -211,7 +212,6 @@ router.get("/:id", authenticateAccesJWT, async (req: Request, res: Response) => 
         if (result.rows.length === 0) {
             return res.status(404).json({ message: "Nie znaleziono drogi" });
         }
-        
         res.json(result.rows[0]);
     } catch (error) {
         console.error("Error fetching route details:", error);

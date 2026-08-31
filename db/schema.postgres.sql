@@ -44,11 +44,9 @@ CREATE TABLE Skaly (
     id_skaly SERIAL PRIMARY KEY,
     id_sektoru INTEGER NOT NULL,
     nazwa_skaly TEXT NOT NULL,
-    szerokosc_geograficzna REAL NOT NULL CHECK (szerokosc_geograficzna BETWEEN -90 AND 90),
-    dlugosc_geograficzna REAL NOT NULL CHECK (dlugosc_geograficzna BETWEEN -180 AND 180),
-    czy_zakaz BOOLEAN NOT NULL DEFAULT FALSE,
-    opiekun TEXT,
-    materia TEXT NOT NULL,
+    szerokosc_geograficzna REAL CHECK (szerokosc_geograficzna BETWEEN -90 AND 90),
+    dlugosc_geograficzna REAL CHECK (dlugosc_geograficzna BETWEEN -180 AND 180),
+	materia TEXT,
     UNIQUE (nazwa_skaly, id_sektoru),
     FOREIGN KEY (id_sektoru) REFERENCES Sektory(id_sektoru) ON DELETE CASCADE,
     FOREIGN KEY (materia) REFERENCES Typy_skaly(materia) ON UPDATE CASCADE ON DELETE RESTRICT
@@ -71,7 +69,7 @@ CREATE TABLE Skale_boulderowe (
 
 CREATE TABLE Drogi (
     id_drogi TEXT PRIMARY KEY,
-    typ_drogi TEXT NOT NULL CHECK (typ_drogi IN ('sportowa', 'trad', 'boulder')),
+    typ_drogi TEXT NOT NULL CHECK (typ_drogi IN ('Sport', 'Mixed trad', 'Trad', 'Boulder')),
     nazwa_drogi TEXT NOT NULL,
     id_skaly INTEGER NOT NULL,  
     data_utworzenia DATE DEFAULT CURRENT_DATE,
@@ -82,8 +80,8 @@ CREATE TABLE Drogi (
 
 CREATE TABLE Drogi_sportowe_szczegoly (
     id_drogi TEXT PRIMARY KEY,
-    dlugosc_drogi INTEGER NOT NULL,
-    liczba_ringow INTEGER NOT NULL,
+    dlugosc_drogi INTEGER,
+    liczba_ringow INTEGER,
     stanowisko TEXT,
     skala_linowa TEXT NOT NULL,
     FOREIGN KEY (id_drogi) REFERENCES Drogi(id_drogi) ON DELETE CASCADE,
@@ -92,9 +90,9 @@ CREATE TABLE Drogi_sportowe_szczegoly (
 
 CREATE TABLE Trady_szczegoly (
     id_drogi TEXT PRIMARY KEY,
-    dlugosc_drogi INTEGER NOT NULL,
+    dlugosc_drogi INTEGER,
     czy_stanowiska BOOLEAN NOT NULL DEFAULT FALSE,
-    potrzebny_sprzet TEXT NOT NULL,
+    potrzebny_sprzet TEXT,
     skala_linowa TEXT NOT NULL,
     FOREIGN KEY (id_drogi) REFERENCES Drogi(id_drogi) ON DELETE CASCADE,
     FOREIGN KEY (skala_linowa) REFERENCES Skale_linowe(francuska) ON UPDATE CASCADE ON DELETE RESTRICT

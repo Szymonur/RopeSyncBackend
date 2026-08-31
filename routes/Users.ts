@@ -452,7 +452,7 @@ router.get("/:userId/stats", authenticateAccesJWT, async (req: Request, res: Res
     try {
         const { userId } = req.params;
 
-        const result = await query(
+		const result = await query(
             `WITH user_ascents AS (
                 SELECT 
                     p.id_przejscia,
@@ -472,29 +472,37 @@ router.get("/:userId/stats", authenticateAccesJWT, async (req: Request, res: Res
             counts AS (
                 SELECT 
                     COUNT(*)::INT AS total_count,
-                    COUNT(*) FILTER (WHERE typ_drogi = 'sportowa')::INT AS sport_count,
-                    COUNT(*) FILTER (WHERE typ_drogi = 'trad')::INT AS trad_count,
-                    COUNT(*) FILTER (WHERE typ_drogi = 'boulder')::INT AS boulder_count
+                    COUNT(*) FILTER (WHERE typ_drogi = 'Sport')::INT AS sport_count,
+                    COUNT(*) FILTER (WHERE typ_drogi = 'Trad')::INT AS trad_count,
+                    COUNT(*) FILTER (WHERE typ_drogi = 'Mixed trad')::INT AS mixed_trad_count,
+                    COUNT(*) FILTER (WHERE typ_drogi = 'Boulder')::INT AS boulder_count
                 FROM user_ascents
             ),
             best_sport AS (
                 SELECT id_przejscia, data, nazwa_stylu, id_drogi, nazwa_drogi, wycena, typ_drogi
                 FROM user_ascents 
-                WHERE typ_drogi = 'sportowa' AND wycena IS NOT NULL
+                WHERE typ_drogi = 'Sport' AND wycena IS NOT NULL
                 ORDER BY wycena DESC, data DESC 
                 LIMIT 1
             ),
             best_trad AS (
                 SELECT id_przejscia, data, nazwa_stylu, id_drogi, nazwa_drogi, wycena, typ_drogi
                 FROM user_ascents 
-                WHERE typ_drogi = 'trad' AND wycena IS NOT NULL
+                WHERE typ_drogi = 'Trad' AND wycena IS NOT NULL
+                ORDER BY wycena DESC, data DESC 
+                LIMIT 1
+            ),
+            best_mixed_trad AS (
+                SELECT id_przejscia, data, nazwa_stylu, id_drogi, nazwa_drogi, wycena, typ_drogi
+                FROM user_ascents 
+                WHERE typ_drogi = 'Mixed trad' AND wycena IS NOT NULL
                 ORDER BY wycena DESC, data DESC 
                 LIMIT 1
             ),
             best_boulder AS (
                 SELECT id_przejscia, data, nazwa_stylu, id_drogi, nazwa_drogi, wycena, typ_drogi
                 FROM user_ascents 
-                WHERE typ_drogi = 'boulder' AND wycena IS NOT NULL
+                WHERE typ_drogi = 'Boulder' AND wycena IS NOT NULL
                 ORDER BY wycena DESC, data DESC 
                 LIMIT 1
             ),
@@ -509,7 +517,7 @@ router.get("/:userId/stats", authenticateAccesJWT, async (req: Request, res: Res
                     FROM user_ascents 
                     WHERE wycena IS NOT NULL
                     GROUP BY wycena 
-                    ORDER BY count_per_grade DESC, wycena DESC 	
+                    ORDER BY count_per_grade DESC, wycena DESC  
                 ) sub_grades
             ),
             last_12_weeks AS (
@@ -544,6 +552,7 @@ router.get("/:userId/stats", authenticateAccesJWT, async (req: Request, res: Res
                 'totalCount', COALESCE((SELECT total_count FROM counts), 0),
                 'sportCount', COALESCE((SELECT sport_count FROM counts), 0),
                 'tradCount', COALESCE((SELECT trad_count FROM counts), 0),
+                'mixedTradCount', COALESCE((SELECT mixed_trad_count FROM counts), 0),
                 'boulderCount', COALESCE((SELECT boulder_count FROM counts), 0),
                 
                 'bestSport', (SELECT jsonb_build_object(
@@ -556,6 +565,11 @@ router.get("/:userId/stats", authenticateAccesJWT, async (req: Request, res: Res
                     'id_drogi', bt.id_drogi, 'nazwa_drogi', bt.nazwa_drogi, 'wycena', bt.wycena, 'typ_drogi', bt.typ_drogi
                 ) FROM best_trad bt),
                 
+                'bestMixedTrad', (SELECT jsonb_build_object(
+                    'id_przejscia', bmt.id_przejscia, 'data', bmt.data::TEXT, 'nazwa_stylu', bmt.nazwa_stylu,
+                    'id_drogi', bmt.id_drogi, 'nazwa_drogi', bmt.nazwa_drogi, 'wycena', bmt.wycena, 'typ_drogi', bmt.typ_drogi
+                ) FROM best_mixed_trad bmt),
+
                 'bestBoulder', (SELECT jsonb_build_object(
                     'id_przejscia', bb.id_przejscia, 'data', bb.data::TEXT, 'nazwa_stylu', bb.nazwa_stylu,
                     'id_drogi', bb.id_drogi, 'nazwa_drogi', bb.nazwa_drogi, 'wycena', bb.wycena, 'typ_drogi', bb.typ_drogi
@@ -566,7 +580,6 @@ router.get("/:userId/stats", authenticateAccesJWT, async (req: Request, res: Res
             ) AS stats;`,
             [userId],
         );
-
         return res.json({
             message: "Pobrano statystyki",
             stats: result.rows[0].stats,
