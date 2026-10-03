@@ -122,27 +122,36 @@ router.get("/", authenticateAccesJWT, async (_req: Request, res: Response) => {
  *         description: Server error during routes search
  */
 router.get("/search", authenticateAccesJWT, async (req: Request, res: Response) => {
-	try {
-		const searchQuery = typeof req.query.query === "string" ? req.query.query : "";
-		if (!searchQuery) {
-			return res.json({ routes: [] });
-		}
-		const result = await query(`
-			SELECT d.id_drogi, d.typ_drogi, d.nazwa_drogi, sk.nazwa_skaly, 
-			COALESCE(ds.skala_linowa, dt.skala_linowa, db.skala_boulderowa) AS skala
-			FROM drogi d
-			JOIN Skaly sk ON sk.id_skaly = d.id_skaly
-			LEFT JOIN Drogi_sportowe_szczegoly ds ON d.id_drogi = ds.id_drogi
+    try {
+        const searchQuery = typeof req.query.query === "string" ? req.query.query : "";
+        if (!searchQuery) {
+            return res.json({ routes: [] });
+        }
+        
+        const result = await query(`
+            SELECT 
+                d.id_drogi, 
+                d.typ_drogi, 
+                d.nazwa_drogi, 
+                sk.nazwa_skaly,  
+                sk.id_sektoru,     
+                sek.id_rejonu,     
+                COALESCE(ds.skala_linowa, dt.skala_linowa, db.skala_boulderowa) AS skala
+            FROM Drogi d
+            JOIN Skaly sk ON sk.id_skaly = d.id_skaly
+            JOIN Sektory sek ON sk.id_sektoru = sek.id_sektoru -- dołączono tabelę Sektory
+            LEFT JOIN Drogi_sportowe_szczegoly ds ON d.id_drogi = ds.id_drogi
             LEFT JOIN Trady_szczegoly dt ON d.id_drogi = dt.id_drogi
             LEFT JOIN Bouldery_szczegoly db ON d.id_drogi = db.id_drogi
-			WHERE d.nazwa_drogi ILIKE $1
-		`, [`%${searchQuery}%`]);
-		res.json({ routes: result.rows });
+            WHERE d.nazwa_drogi ILIKE $1
+        `, [`%${searchQuery}%`]);
+        
+        res.json({ routes: result.rows });
 
-	} catch (error) {
-		console.error("Error searching routes:", error);
-		res.status(500).json({ message: "Internal server error" });
-	}
+    } catch (error) {
+        console.error("Error searching routes:", error);
+        res.status(500).json({ message: "Internal server error" });
+    }
 });
 
 /**
