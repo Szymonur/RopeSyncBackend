@@ -1,6 +1,10 @@
 -- PostgreSQL Schema for RopeSync
 
 -- Drop tables in reverse order of dependencies
+-- Tabele tworzone przez migracje (db/migrations) - po ich usunięciu db:init wykona migracje od nowa
+DROP TABLE IF EXISTS schema_migrations;
+DROP TABLE IF EXISTS Usuniete_przejscia;
+
 DROP TABLE IF EXISTS Pomiary_wyciagow CASCADE;
 DROP TABLE IF EXISTS Reakcje CASCADE;
 DROP TABLE IF EXISTS Przejscia CASCADE;

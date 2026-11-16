@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import pool from "./db.js";
+import { runMigrations } from "./migrate.js";
 import { fileURLToPath } from "url";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -13,6 +14,8 @@ const initDb = async () => {
 
         console.log("Initializing database...");
         await pool.query(schema);
+        // Schemat bazowy + wszystkie migracje z db/migrations
+        await runMigrations();
         console.log("Database initialized successfully.");
 
         await pool.end();

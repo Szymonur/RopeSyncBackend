@@ -99,6 +99,65 @@ router.get("/count", authenticateAccesJWT, async (req: Request, res: Response) =
     }
 });
 
+// Synchronizacja różnicowa: przejścia zmienione i usunięte od podanego kursora.
+// Bez "since" zwraca wszystkie przejścia użytkownika (pierwsza synchronizacja).
+// Wymaga migracji 001_ascent_sync (npm run db:migrate).
+// TODO - dokumentacja swagger
+router.get("/changes", authenticateAccesJWT, async (req: Request, res: Response) => {
+    const userId = (req.user as any).id;
+    const sinceRaw = typeof req.query.since === "string" ? req.query.since : "";
+
+    let since: Date | null = null;
+    if (sinceRaw) {
+        const parsed = new Date(sinceRaw);
+        if (Number.isNaN(parsed.getTime())) {
+            return res.status(400).json({ message: "Nieprawidłowy parametr since (ISO 8601)" });
+        }
+        // Zakładka 5 s na transakcje zatwierdzone tuż po wydaniu kursora; klient robi upsert, więc powtórki nie szkodzą
+        since = new Date(parsed.getTime() - 5000);
+    }
+
+    try {
+        // Kursor pobieramy PRZED odczytem zmian - nic nie wypadnie między kolejnymi synchronizacjami
+        const nowResult = await query("SELECT now() AS now");
+        const cursor = new Date(nowResult.rows[0].now).toISOString();
+
+        const changed = await query(
+            `SELECT
+                p.id_przejscia,
+                p.data::TEXT,
+                p.timeline_data,
+                p.notatka,
+                p.id_uzytkownika,
+                p.nazwa_stylu,
+                p.id_drogi
+            FROM Przejscia p
+            WHERE p.id_uzytkownika = $1
+            AND ($2::timestamptz IS NULL OR p.updated_at > $2)
+            ORDER BY p.updated_at ASC`,
+            [userId, since],
+        );
+
+        const deleted = since
+            ? await query(
+                  "SELECT id_przejscia FROM Usuniete_przejscia WHERE id_uzytkownika = $1 AND usunieto > $2",
+                  [userId, since],
+              )
+            : { rows: [] as { id_przejscia: string }[] };
+
+        return res.json({
+            ascents: changed.rows,
+            deletedIds: deleted.rows.map((row) => row.id_przejscia),
+            cursor,
+        });
+    } catch (error) {
+        console.error("Ascent changes error:", error);
+        return res
+            .status(500)
+            .json({ message: "Błąd serwera podczas pobierania zmian przejść" });
+    }
+});
+
 
 /**
  * @openapi
