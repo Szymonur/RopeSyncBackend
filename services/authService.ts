@@ -2,6 +2,36 @@ import argon2 from "argon2";
 import crypto from "crypto";
 import pool, { query } from "../db/db.js";
 
+const hashToken = (token: string) =>
+    crypto.createHash("sha256").update(token).digest("hex");
+
+// Rejestruje wydany refresh token. Bez wpisu w tej tabeli token nie pozwoli odświeżyć sesji.
+export const saveRefreshToken = async (token: string, userId: number, expiresAt: Date) => {
+    // Przy okazji sprzątamy wygasłe tokeny tego użytkownika
+    await query(
+        "DELETE FROM Tokeny_odswiezania WHERE id_uzytkownika = $1 AND wygasa < now()",
+        [userId],
+    );
+    await query(
+        `INSERT INTO Tokeny_odswiezania (token_hash, id_uzytkownika, wygasa)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (token_hash) DO NOTHING`,
+        [hashToken(token), userId, expiresAt],
+    );
+};
+
+export const isRefreshTokenActive = async (token: string) => {
+    const result = await query(
+        "SELECT 1 FROM Tokeny_odswiezania WHERE token_hash = $1 AND wygasa > now()",
+        [hashToken(token)],
+    );
+    return (result.rowCount ?? 0) > 0;
+};
+
+export const revokeRefreshToken = async (token: string) => {
+    await query("DELETE FROM Tokeny_odswiezania WHERE token_hash = $1", [hashToken(token)]);
+};
+
 export const registerUser = async (userData: {
     username: string;
     password: string;
@@ -75,6 +105,12 @@ export const resetUserPassword = async (token: string, newPassword: string) => {
             );
             if (updateResult.rowCount === 0) {
                 failure = "FAILED_UPDATE_USER_PASSWORD";
+            } else {
+                // Zmiana hasła kończy wszystkie dotychczasowe sesje użytkownika
+                await client.query(
+                    "DELETE FROM Tokeny_odswiezania WHERE id_uzytkownika = $1",
+                    [data.id_uzytkownika],
+                );
             }
         }
 

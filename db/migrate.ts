@@ -4,7 +4,11 @@ import { fileURLToPath } from "url";
 import pool from "./db.js";
 
 const __filename = fileURLToPath(import.meta.url);
-const migrationsDir = path.join(path.dirname(__filename), "migrations");
+// Pliki .sql nie trafiają do dist/ - przy starcie z kompilatu szukamy ich względem katalogu projektu
+const localMigrationsDir = path.join(path.dirname(__filename), "migrations");
+const migrationsDir = fs.existsSync(localMigrationsDir)
+    ? localMigrationsDir
+    : path.join(process.cwd(), "db", "migrations");
 
 // Wykonuje po kolei pliki db/migrations/NNN_*.sql, których nie ma jeszcze w schema_migrations.
 // Każda migracja idzie w osobnej transakcji razem z wpisem o jej wykonaniu.

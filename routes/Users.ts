@@ -1,6 +1,7 @@
 import express, { Request, Response } from "express";
 import authenticateAccesJWT from "../utils/authenticateJWT.js";
 import { query } from "../db/db.js";
+import { pickHardest } from "../utils/gradeRank.js";
 
 const router = express.Router();
 
@@ -209,7 +210,7 @@ router.get("/me/feed", authenticateAccesJWT, async (req: Request, res: Response)
             u.login as username,
             u.imie,
             u.nazwisko,
-            COALESCE(ds.skala_linowa, dt.skala_linowa, db.skala_boulderowa) AS wycena,
+            COALESCE((SELECT sl_w.kurtyki FROM Skale_linowe sl_w WHERE sl_w.francuska = COALESCE(ds.skala_linowa, dt.skala_linowa)), db.skala_boulderowa) AS wycena,
             EXISTS (
                 SELECT 1 FROM Reakcje r 
                 WHERE r.id_przejscia = p.id_przejscia AND r.id_uzytkownika = $1
@@ -461,7 +462,7 @@ router.get("/:userId/stats", authenticateAccesJWT, async (req: Request, res: Res
                     d.id_drogi,
                     d.typ_drogi,
                     d.nazwa_drogi,
-                    COALESCE(ds.skala_linowa, dt.skala_linowa, db.skala_boulderowa) AS wycena
+                    COALESCE((SELECT sl_w.kurtyki FROM Skale_linowe sl_w WHERE sl_w.francuska = COALESCE(ds.skala_linowa, dt.skala_linowa)), db.skala_boulderowa) AS wycena
                 FROM Przejscia p
                 JOIN Drogi d ON p.id_drogi = d.id_drogi
                 LEFT JOIN Drogi_sportowe_szczegoly ds ON d.id_drogi = ds.id_drogi
@@ -580,9 +581,36 @@ router.get("/:userId/stats", authenticateAccesJWT, async (req: Request, res: Res
             ) AS stats;`,
             [userId],
         );
+        // Najtrudniejsze przejścia wyznaczamy wspólną regułą porządku wycen (utils/gradeRank.ts) -
+        // sortowanie tekstowe w SQL myli się m.in. na wycenach z minusem i łamanych.
+        const stats = result.rows[0].stats;
+        const candidates = await query(
+            `SELECT
+                p.id_przejscia,
+                p.data::TEXT AS data,
+                p.nazwa_stylu,
+                d.id_drogi,
+                d.nazwa_drogi,
+                d.typ_drogi,
+                COALESCE((SELECT sl_w.kurtyki FROM Skale_linowe sl_w WHERE sl_w.francuska = COALESCE(ds.skala_linowa, dt.skala_linowa)), db.skala_boulderowa) AS wycena
+            FROM Przejscia p
+            JOIN Drogi d ON p.id_drogi = d.id_drogi
+            LEFT JOIN Drogi_sportowe_szczegoly ds ON d.id_drogi = ds.id_drogi
+            LEFT JOIN Trady_szczegoly dt ON d.id_drogi = dt.id_drogi
+            LEFT JOIN Bouldery_szczegoly db ON d.id_drogi = db.id_drogi
+            WHERE p.id_uzytkownika = $1`,
+            [userId],
+        );
+        const hardestOfType = (type: string) =>
+            pickHardest(candidates.rows.filter((row) => row.typ_drogi === type));
+        stats.bestSport = hardestOfType("Sport");
+        stats.bestTrad = hardestOfType("Trad");
+        stats.bestMixedTrad = hardestOfType("Mixed trad");
+        stats.bestBoulder = hardestOfType("Boulder");
+
         return res.json({
             message: "Pobrano statystyki",
-            stats: result.rows[0].stats,
+            stats,
         });
     } catch (error) {
         console.error("Get stats error:", error);

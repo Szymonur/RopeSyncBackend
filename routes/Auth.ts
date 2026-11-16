@@ -1,12 +1,31 @@
 import express, { Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
-import { authenticateUser, registerUser, resetUserPassword } from "../services/authService.js";
+import {
+    authenticateUser,
+    registerUser,
+    resetUserPassword,
+    saveRefreshToken,
+    isRefreshTokenActive,
+    revokeRefreshToken,
+} from "../services/authService.js";
 import { query } from "../db/db.js";
 import { validateEmail } from "../utils/vadidateEmail.js";
 import { sendResetPasswordEmail } from "../services/emailService.js";
 
 const router = express.Router();
+
+// Minimalna walidacja po stronie serwera (aplikacja ma własną, ale API musi bronić się samo)
+const PASSWORD_MIN_LENGTH = 8;
+const PASSWORD_MAX_LENGTH = 128;
+const isValidPassword = (value: unknown): value is string =>
+    typeof value === "string" &&
+    value.length >= PASSWORD_MIN_LENGTH &&
+    value.length <= PASSWORD_MAX_LENGTH;
+const isValidUsername = (value: unknown): value is string =>
+    typeof value === "string" && /^[A-Za-z0-9_.-]{3,30}$/.test(value);
+const isShortText = (value: unknown, max: number): value is string =>
+    typeof value === "string" && value.trim().length > 0 && value.length <= max;
 
 const JWT_ACCESS_EXPIRATION_TIME = process.env.JWT_ACCESS_EXPIRATION_TIME as any;
 const JWT_REFRESH_EXPIRATION_TIME = process.env.JWT_REFRESH_EXPIRATION_TIME as any;
@@ -93,6 +112,19 @@ router.post("/login", async (req: Request, res: Response) => {
             expiresIn: JWT_REFRESH_EXPIRATION_TIME,
         });
 
+
+        // Rejestrujemy refresh token - tylko zarejestrowany token pozwala odświeżyć sesję
+
+        const refreshPayload = jwt.decode(refreshToken) as { exp?: number } | null;
+
+        const refreshExpiresAt = refreshPayload?.exp
+
+            ? new Date(refreshPayload.exp * 1000)
+
+            : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+
+        await saveRefreshToken(refreshToken, Number(user.id), refreshExpiresAt);
+
         console.log(`LOGIN: User [${user.username}] login successfully`);
 
         res.json({
@@ -170,6 +202,39 @@ router.post("/register", async (req: Request, res: Response) => {
         return res.status(400).json({ message: "All fields are required" });
     }
 
+
+    if (!isValidUsername(username)) {
+
+        return res.status(400).json({
+
+            message: "Login musi mieć 3-30 znaków (litery, cyfry, kropka, myślnik, podkreślenie)",
+
+        });
+
+    }
+
+    if (!isValidPassword(password)) {
+
+        return res.status(400).json({
+
+            message: `Hasło musi mieć od ${PASSWORD_MIN_LENGTH} do ${PASSWORD_MAX_LENGTH} znaków`,
+
+        });
+
+    }
+
+    if (typeof email !== "string" || !validateEmail(email)) {
+
+        return res.status(400).json({ message: "Nieprawidłowy format adresu e-mail" });
+
+    }
+
+    if (!isShortText(firstName, 60) || !isShortText(lastName, 60)) {
+
+        return res.status(400).json({ message: "Imię i nazwisko mogą mieć maksymalnie 60 znaków" });
+
+    }
+
     try {
         const result = await registerUser({
             username,
@@ -233,31 +298,51 @@ router.post("/register", async (req: Request, res: Response) => {
  *       403:
  *         description: Refresh token is invalid or expired
  */
-router.post("/refresh", (req: Request, res: Response) => {
-    const { refreshToken } = req.body;
+router.post("/refresh", async (req: Request, res: Response) => {
+    const { refreshToken } = req.body ?? {};
 
-    if (!refreshToken) {
+    if (!refreshToken || typeof refreshToken !== "string") {
         return res.status(401).json({ message: "Brak Refresh Tokena" });
     }
 
-    jwt.verify(refreshToken, JWT_REFRESH_SECRET, (err: any, decoded: any) => {
-        if (err) {
-            console.log("Refresh Token jest nieważny lub wygasł");
+    let userPayload: JwtPayload;
+    try {
+        userPayload = jwt.verify(refreshToken, JWT_REFRESH_SECRET) as JwtPayload;
+    } catch {
+        return res.status(403).json({ message: "Refresh Token jest nieważny lub wygasł" });
+    }
+
+    try {
+        // Token musi być zarejestrowany (nie wylogowany, nie unieważniony resetem hasła)
+        if (!(await isRefreshTokenActive(refreshToken))) {
             return res.status(403).json({ message: "Refresh Token jest nieważny lub wygasł" });
         }
 
-        const userPayload = decoded as JwtPayload;
-        const newPayload = {
-            id: userPayload.id,
-            username: userPayload.username,
-        };
+        const newAccessToken = jwt.sign(
+            { id: userPayload.id, username: userPayload.username },
+            JWT_ACCESS_SECRET,
+            { expiresIn: JWT_ACCESS_EXPIRATION_TIME },
+        );
 
-        const newAccessToken = jwt.sign(newPayload, JWT_ACCESS_SECRET, {
-            expiresIn: JWT_ACCESS_EXPIRATION_TIME,
-        });
+        return res.json({ accessToken: newAccessToken });
+    } catch (error) {
+        console.error("Refresh token error:", error);
+        return res.status(500).json({ message: "Błąd serwera podczas odświeżania sesji" });
+    }
+});
 
-        res.json({ accessToken: newAccessToken });
-    });
+// Wylogowanie: unieważnia przekazany refresh token. Zawsze odpowiada 200.
+// TODO - dokumentacja swagger
+router.post("/logout", async (req: Request, res: Response) => {
+    const { refreshToken } = req.body ?? {};
+    if (typeof refreshToken === "string" && refreshToken.length > 0) {
+        try {
+            await revokeRefreshToken(refreshToken);
+        } catch (error) {
+            console.error("Logout error:", error);
+        }
+    }
+    return res.json({ message: "Wylogowano" });
 });
 
 /**
@@ -368,6 +453,11 @@ router.post("/reset-password/confirm", async (req: Request, res: Response) => {
     try {
         if (!token || !newPassword) {
             return res.status(400).json({ message: "Brak tokenu lub hasła" });
+        }
+        if (typeof token !== "string" || !isValidPassword(newPassword)) {
+            return res.status(400).json({
+                message: `Hasło musi mieć od ${PASSWORD_MIN_LENGTH} do ${PASSWORD_MAX_LENGTH} znaków`,
+            });
         }
         await resetUserPassword(token, newPassword);
 

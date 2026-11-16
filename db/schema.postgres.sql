@@ -5,6 +5,7 @@
 DROP TABLE IF EXISTS schema_migrations;
 DROP TABLE IF EXISTS Usuniete_przejscia;
 DROP TABLE IF EXISTS Katalog_wersja;
+DROP TABLE IF EXISTS Tokeny_odswiezania;
 
 DROP TABLE IF EXISTS Tokeny_resetu CASCADE;
 DROP TABLE IF EXISTS Pomiary_wyciagow CASCADE;

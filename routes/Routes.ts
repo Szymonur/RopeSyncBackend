@@ -57,7 +57,7 @@ router.get("/", authenticateAccesJWT, async (_req: Request, res: Response) => {
             d.typ_drogi,
             d.nazwa_drogi,
             s.nazwa_skaly,
-            COALESCE(ds.skala_linowa, dt.skala_linowa, db.skala_boulderowa) AS wycena,
+            COALESCE((SELECT sl_w.kurtyki FROM Skale_linowe sl_w WHERE sl_w.francuska = COALESCE(ds.skala_linowa, dt.skala_linowa)), db.skala_boulderowa) AS wycena,
             r.nazwa_rejonu
         FROM Drogi d
         JOIN Skaly s ON d.id_skaly = s.id_skaly
@@ -68,7 +68,7 @@ router.get("/", authenticateAccesJWT, async (_req: Request, res: Response) => {
         LEFT JOIN Bouldery_szczegoly db ON d.id_drogi = db.id_drogi
         WHERE 
             ($1::TEXT IS NULL OR d.nazwa_drogi ILIKE '%' || $1 || '%')
-            AND ($2::TEXT IS NULL OR COALESCE(ds.skala_linowa, dt.skala_linowa, db.skala_boulderowa) = $2)
+            AND ($2::TEXT IS NULL OR COALESCE((SELECT sl_w.kurtyki FROM Skale_linowe sl_w WHERE sl_w.francuska = COALESCE(ds.skala_linowa, dt.skala_linowa)), db.skala_boulderowa) = $2)
             AND ($3::TEXT IS NULL OR d.typ_drogi = $3)
             AND ($4::TEXT IS NULL OR sek.id_sektoru = $4::INTEGER);`;
     try {
@@ -136,8 +136,8 @@ router.get("/search", authenticateAccesJWT, async (req: Request, res: Response) 
                 sk.nazwa_skaly,  
                 sk.id_sektoru,     
                 sek.id_rejonu,     
-                COALESCE(ds.skala_linowa, dt.skala_linowa, db.skala_boulderowa) AS skala,
-                COALESCE(ds.skala_linowa, dt.skala_linowa, db.skala_boulderowa) AS wycena,
+                COALESCE((SELECT sl_w.kurtyki FROM Skale_linowe sl_w WHERE sl_w.francuska = COALESCE(ds.skala_linowa, dt.skala_linowa)), db.skala_boulderowa) AS skala,
+                COALESCE((SELECT sl_w.kurtyki FROM Skale_linowe sl_w WHERE sl_w.francuska = COALESCE(ds.skala_linowa, dt.skala_linowa)), db.skala_boulderowa) AS wycena,
                 r.nazwa_rejonu
             FROM Drogi d
             JOIN Skaly sk ON sk.id_skaly = d.id_skaly
@@ -202,7 +202,7 @@ router.get("/:id", authenticateAccesJWT, async (req: Request, res: Response) => 
                 s.nazwa_skaly,
                 sek.nazwa_sektoru,
                 r.nazwa_rejonu,
-                COALESCE(ds.skala_linowa, dt.skala_linowa, db.skala_boulderowa) AS skala,
+                COALESCE((SELECT sl_w.kurtyki FROM Skale_linowe sl_w WHERE sl_w.francuska = COALESCE(ds.skala_linowa, dt.skala_linowa)), db.skala_boulderowa) AS skala,
                 COALESCE(ds.dlugosc_drogi, dt.dlugosc_drogi) AS dlugosc_drogi,
                 ds.liczba_ringow,
                 ds.stanowisko,

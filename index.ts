@@ -8,6 +8,7 @@ import swaggerUi from "swagger-ui-express";
 
 import "dotenv/config";
 import pool from "./db/db.js";
+import { runMigrations } from "./db/migrate.js";
 
 import { swaggerOptions } from "./config/swagger.js";
 
@@ -52,6 +53,7 @@ app.use("/auth/login", limiter);
 app.use("/auth/register", limiter);
 app.use("/auth/reset-password", limiter);
 app.use("/auth/refresh", limiter);
+app.use("/auth/logout", limiter);
 
 // Przejścia niosą timeline z urządzenia - potrzebują większego limitu niż reszta API
 app.use("/ascents", express.json({ limit: "1mb" }));
@@ -96,6 +98,14 @@ app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
         message: status >= 500 ? "Błąd serwera" : "Nieprawidłowe żądanie",
     });
 });
+
+// Migracje bazy przed przyjęciem ruchu - kod i schemat nie mogą się rozjechać
+try {
+    await runMigrations();
+} catch (error) {
+    console.error("Nie udało się wykonać migracji bazy danych:", error);
+    process.exit(1);
+}
 
 const server = app.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);

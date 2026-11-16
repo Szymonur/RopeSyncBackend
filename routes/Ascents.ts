@@ -39,7 +39,7 @@ router.post("/sync-diff", authenticateAccesJWT, async (req: Request, res: Respon
 			u.imie,
 			u.nazwisko,
 			u.login as username,
-			COALESCE(ds.skala_linowa, dt.skala_linowa, db.skala_boulderowa) AS wycena
+			COALESCE((SELECT sl_w.kurtyki FROM Skale_linowe sl_w WHERE sl_w.francuska = COALESCE(ds.skala_linowa, dt.skala_linowa)), db.skala_boulderowa) AS wycena
 			FROM przejscia p
 			JOIN drogi d ON d.id_drogi = p.id_drogi 
 			JOIN uzytkownicy u on p.id_uzytkownika = u.id_uzytkownika
@@ -205,7 +205,7 @@ router.get("/", authenticateAccesJWT, async (req: Request, res: Response) => {
 			u.imie,
 			u.nazwisko,
 			u.login as username,
-			COALESCE(ds.skala_linowa, dt.skala_linowa, db.skala_boulderowa) AS wycena
+			COALESCE((SELECT sl_w.kurtyki FROM Skale_linowe sl_w WHERE sl_w.francuska = COALESCE(ds.skala_linowa, dt.skala_linowa)), db.skala_boulderowa) AS wycena
 			FROM przejscia p
 			JOIN drogi d ON d.id_drogi = p.id_drogi 
 			JOIN uzytkownicy u on p.id_uzytkownika = u.id_uzytkownika
@@ -438,7 +438,7 @@ router.get("/:ascentId", authenticateAccesJWT, async (req: Request, res: Respons
                 p.id_drogi,
                 d.nazwa_drogi,
                 d.typ_drogi,
-                COALESCE(ds.skala_linowa, dt.skala_linowa, db.skala_boulderowa) AS wycena,
+                COALESCE((SELECT sl_w.kurtyki FROM Skale_linowe sl_w WHERE sl_w.francuska = COALESCE(ds.skala_linowa, dt.skala_linowa)), db.skala_boulderowa) AS wycena,
                 u.imie,
                 u.nazwisko,
                 u.login AS username
