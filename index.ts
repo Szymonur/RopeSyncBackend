@@ -20,6 +20,7 @@ import routes from "./routes/Routes.js";
 import regions from "./routes/Regions.js";
 import rocks from "./routes/Rocks.js";
 import sectors from "./routes/Sectors.js";
+import sync from "./routes/Sync.js";
 
 const PORT = process.env.PORT || 8443;
 
@@ -75,6 +76,7 @@ app.use("/routes", routes);
 app.use("/regions", regions);
 app.use("/sectors", sectors);
 app.use("/rocks", rocks);
+app.use("/sync", sync);
 
 // Nieznana trasa
 app.use((_req: Request, res: Response) => {
