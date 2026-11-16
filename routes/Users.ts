@@ -218,9 +218,9 @@ router.get("/me/feed", authenticateAccesJWT, async (req: Request, res: Response)
          JOIN Przejscia p ON p.id_uzytkownika = o.id_obserwowanego
          JOIN Uzytkownicy u ON u.id_uzytkownika = p.id_uzytkownika
          JOIN Drogi d ON d.id_drogi = p.id_drogi
-         LEFT JOIN Drogi_sportowe_szczegoly ds ON ds.id_drogi = d.id_drogi AND d.typ_drogi = 'sportowa'
-         LEFT JOIN Trady_szczegoly dt ON dt.id_drogi = d.id_drogi AND d.typ_drogi = 'trad'
-         LEFT JOIN Bouldery_szczegoly db ON db.id_drogi = d.id_drogi AND d.typ_drogi = 'boulder'
+         LEFT JOIN Drogi_sportowe_szczegoly ds ON ds.id_drogi = d.id_drogi
+         LEFT JOIN Trady_szczegoly dt ON dt.id_drogi = d.id_drogi
+         LEFT JOIN Bouldery_szczegoly db ON db.id_drogi = d.id_drogi
          WHERE o.id_obserwujacego = $1
          ORDER BY p.data DESC, p.id_przejscia DESC
          LIMIT 50`,

@@ -10,7 +10,19 @@ const isIsoDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value);
 router.post("/sync-diff", authenticateAccesJWT, async (req: Request, res: Response) => {	
    try {
 		const userId = (req.user as any).id;
-		const { ascentsUUID }  = req.body;
+		const { ascentsUUID } = req.body ?? {};
+		if (!Array.isArray(ascentsUUID) || ascentsUUID.length > 20000) {
+			return res.status(400).json({ message: "ascentsUUID musi być tablicą identyfikatorów" });
+		}
+		const knownIds: string[] = ascentsUUID.filter((id: unknown) => typeof id === "string");
+		// ID znane klientowi, których nie ma już na serwerze (np. usunięte z weba)
+		const missing = await query(
+			`SELECT x.id FROM unnest($2::text[]) AS x(id)
+			 WHERE NOT EXISTS (
+				SELECT 1 FROM Przejscia p WHERE p.id_przejscia = x.id AND p.id_uzytkownika = $1
+			 )`,
+			[userId, knownIds],
+		);
 		// console.error("ascentsUUID", ascentsUUID);
 		
 		const result = await query(
@@ -31,16 +43,17 @@ router.post("/sync-diff", authenticateAccesJWT, async (req: Request, res: Respon
 			FROM przejscia p
 			JOIN drogi d ON d.id_drogi = p.id_drogi 
 			JOIN uzytkownicy u on p.id_uzytkownika = u.id_uzytkownika
-			LEFT JOIN Drogi_sportowe_szczegoly ds ON ds.id_drogi = d.id_drogi AND d.typ_drogi = 'Sport'
-			LEFT JOIN Trady_szczegoly dt ON dt.id_drogi = d.id_drogi AND d.typ_drogi = 'Trad'
-			LEFT JOIN Bouldery_szczegoly db ON db.id_drogi = d.id_drogi AND d.typ_drogi = 'Boulder'
+			LEFT JOIN Drogi_sportowe_szczegoly ds ON ds.id_drogi = d.id_drogi
+			LEFT JOIN Trady_szczegoly dt ON dt.id_drogi = d.id_drogi
+			LEFT JOIN Bouldery_szczegoly db ON db.id_drogi = d.id_drogi
 			WHERE p.id_uzytkownika = $1
-			AND id_przejscia != ALL($2)
-			ORDER BY d.nazwa_drogi ASC;`, [userId, ascentsUUID]
+			AND p.id_przejscia != ALL($2::text[])
+			ORDER BY p.data DESC, p.id_przejscia DESC;`, [userId, knownIds]
        );
        return res.json({
            message: "Pobrano niezsynchronizowane przejscia",
            ascents: result.rows,
+           missingIds: missing.rows.map((row) => row.id),
        });
    } catch (error) {
        console.error("List unsync ascents error:", error);
@@ -137,11 +150,11 @@ router.get("/", authenticateAccesJWT, async (req: Request, res: Response) => {
 			FROM przejscia p
 			JOIN drogi d ON d.id_drogi = p.id_drogi 
 			JOIN uzytkownicy u on p.id_uzytkownika = u.id_uzytkownika
-			LEFT JOIN Drogi_sportowe_szczegoly ds ON ds.id_drogi = d.id_drogi AND (d.typ_drogi = 'Sport' OR d.typ_drogi = 'Mixed trad')
-			LEFT JOIN Trady_szczegoly dt ON dt.id_drogi = d.id_drogi AND (d.typ_drogi = 'Trad' OR d.typ_drogi = 'Mixed trad')
-			LEFT JOIN Bouldery_szczegoly db ON db.id_drogi = d.id_drogi AND d.typ_drogi = 'Boluder'
+			LEFT JOIN Drogi_sportowe_szczegoly ds ON ds.id_drogi = d.id_drogi
+			LEFT JOIN Trady_szczegoly dt ON dt.id_drogi = d.id_drogi
+			LEFT JOIN Bouldery_szczegoly db ON db.id_drogi = d.id_drogi
 			WHERE p.id_uzytkownika = $1
-			ORDER BY d.nazwa_drogi ASC;`, [userId]
+			ORDER BY p.data DESC, p.id_przejscia DESC;`, [userId]
        );
        return res.json({
            message: "Pobrano przejscia",
@@ -219,6 +232,10 @@ router.post("/", authenticateAccesJWT, async (req: Request, res: Response) => {
         return res.status(401).json({ message: "Nieprawidłowy użytkownik" });
     }
 
+    if (!id_przejscia || typeof id_przejscia !== "string" || id_przejscia.length > 64) {
+        return res.status(400).json({ message: "Brak lub nieprawidłowe id_przejscia" });
+    }
+
     if (!id_drogi || typeof id_drogi !== "string") {
         return res.status(400).json({ message: "Brak id_drogi" });
     }
@@ -246,7 +263,7 @@ router.post("/", authenticateAccesJWT, async (req: Request, res: Response) => {
                 .json({ message: "Droga o podanym id_drogi nie istnieje" });
         }
 
-        await query(
+        const inserted = await query(
             `INSERT INTO Przejscia (
                 id_przejscia,
                 data,
@@ -255,17 +272,36 @@ router.post("/", authenticateAccesJWT, async (req: Request, res: Response) => {
                 id_uzytkownika,
                 nazwa_stylu,
                 id_drogi
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+            ON CONFLICT (id_przejscia) DO NOTHING`,
             [
                 id_przejscia,
                 data,
                 notatka ?? null,
-                timeline_data,
+                timeline_data == null
+                    ? null
+                    : typeof timeline_data === "string"
+                      ? timeline_data
+                      : JSON.stringify(timeline_data),
                 userId,
                 style,
                 id_drogi,
             ],
         );
+
+        // Idempotencja: ponowiona synchronizacja tego samego przejścia nie jest błędem
+        if ((inserted.rowCount ?? 0) === 0) {
+            const owner = await query(
+                "SELECT id_uzytkownika FROM Przejscia WHERE id_przejscia = $1",
+                [id_przejscia],
+            );
+            if (Number(owner.rows[0]?.id_uzytkownika) !== userId) {
+                return res
+                    .status(409)
+                    .json({ message: "Przejście o takim id już istnieje" });
+            }
+            return res.json({ message: "Przejście było już zapisane" });
+        }
 
         return res.status(201).json({
             message: "Przejście zapisane",
@@ -280,6 +316,12 @@ router.post("/", authenticateAccesJWT, async (req: Request, res: Response) => {
             },
         });
     } catch (error) {
+        // 23503 = naruszenie klucza obcego (np. nieznany styl przejścia)
+        if ((error as { code?: string })?.code === "23503") {
+            return res
+                .status(400)
+                .json({ message: "Nieprawidłowy styl przejścia lub droga" });
+        }
         console.error("Create ascent error:", error);
         return res
             .status(500)
@@ -343,9 +385,9 @@ router.get("/:ascentId", authenticateAccesJWT, async (req: Request, res: Respons
                 u.login AS username
             FROM Przejscia p
             LEFT JOIN Drogi d ON p.id_drogi = d.id_drogi
-            LEFT JOIN Drogi_sportowe_szczegoly ds ON ds.id_drogi = d.id_drogi AND (d.typ_drogi = 'Sport' OR d.typ_drogi = 'Mixed trad')
-            LEFT JOIN Trady_szczegoly dt ON dt.id_drogi = d.id_drogi AND (d.typ_drogi = 'Trad' OR d.typ_drogi = 'Mixed trad')
-            LEFT JOIN Bouldery_szczegoly db ON db.id_drogi = d.id_drogi AND d.typ_drogi = 'boulder'
+            LEFT JOIN Drogi_sportowe_szczegoly ds ON ds.id_drogi = d.id_drogi
+            LEFT JOIN Trady_szczegoly dt ON dt.id_drogi = d.id_drogi
+            LEFT JOIN Bouldery_szczegoly db ON db.id_drogi = d.id_drogi
             LEFT JOIN Uzytkownicy u ON p.id_uzytkownika = u.id_uzytkownika
             WHERE p.id_przejscia = $1`,
             [ascentId],
@@ -408,9 +450,17 @@ router.delete("/:ascentId", authenticateAccesJWT, async (req: Request, res: Resp
         );
 
         if ((result.rowCount ?? 0) === 0) {
-            return res.status(404).json({
-                message: "Nie znaleziono przejścia lub brak uprawnień",
-            });
+            const exists = await query(
+                "SELECT 1 FROM Przejscia WHERE id_przejscia = $1",
+                [ascentId],
+            );
+            if ((exists.rowCount ?? 0) > 0) {
+                return res
+                    .status(403)
+                    .json({ message: "Brak uprawnień do usunięcia przejścia" });
+            }
+            // Idempotencja: przejście już nie istnieje (np. ponowiona synchronizacja)
+            return res.json({ message: "Przejście było już usunięte" });
         }
 
         return res.json({ message: "Przejście usunięte" });

@@ -6,9 +6,9 @@ services:
     container_name: ropesync_db
     restart: always
     environment:
-      POSTGRES_USER: urban
-      POSTGRES_PASSWORD: zWJQ3n354jlM6XzfaqeQqFnb8WE91jSDYVio8Axvaj6L4xtn
-      POSTGRES_DB: ropesync
+      POSTGRES_USER: ${DB_USER:-urban}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Ustaw DB_PASSWORD w pliku .env}
+      POSTGRES_DB: ${DB_NAME:-ropesync}
     ports:
       - "5432:5432"
     volumes:

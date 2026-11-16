@@ -136,14 +136,19 @@ router.get("/search", authenticateAccesJWT, async (req: Request, res: Response) 
                 sk.nazwa_skaly,  
                 sk.id_sektoru,     
                 sek.id_rejonu,     
-                COALESCE(ds.skala_linowa, dt.skala_linowa, db.skala_boulderowa) AS skala
+                COALESCE(ds.skala_linowa, dt.skala_linowa, db.skala_boulderowa) AS skala,
+                COALESCE(ds.skala_linowa, dt.skala_linowa, db.skala_boulderowa) AS wycena,
+                r.nazwa_rejonu
             FROM Drogi d
             JOIN Skaly sk ON sk.id_skaly = d.id_skaly
             JOIN Sektory sek ON sk.id_sektoru = sek.id_sektoru -- dołączono tabelę Sektory
+            JOIN Rejony r ON sek.id_rejonu = r.id_rejonu
             LEFT JOIN Drogi_sportowe_szczegoly ds ON d.id_drogi = ds.id_drogi
             LEFT JOIN Trady_szczegoly dt ON d.id_drogi = dt.id_drogi
             LEFT JOIN Bouldery_szczegoly db ON d.id_drogi = db.id_drogi
             WHERE d.nazwa_drogi ILIKE $1
+            ORDER BY d.nazwa_drogi ASC
+            LIMIT 50
         `, [`%${searchQuery}%`]);
         
         res.json({ routes: result.rows });

@@ -308,14 +308,15 @@ router.post("/reset-password", async (req: Request, res: Response) => {
             const hashedToken = crypto.createHash("sha256").update(resetToken).digest("hex");
             const tokenExpiry = new Date(Date.now() + 60 * 15 * 1000);
 
-            sendResetPasswordEmail(email, resetToken).catch((err) => {
-                console.error("Failed to send email inside route:", err);
-            });
-
+            // Najpierw zapis tokenu, dopiero potem mail - link nigdy nie wskazuje na nieistniejący token
             await query(
                 "INSERT INTO Tokeny_resetu (id_uzytkownika, token, wygasa) VALUES ($1, $2, $3)",
                 [user.id_uzytkownika, hashedToken, tokenExpiry],
             );
+
+            sendResetPasswordEmail(email, resetToken).catch((err) => {
+                console.error("Failed to send email inside route:", err);
+            });
         } else {
             console.warn(`Próba resetu dla nieistniejącego emaila: ${email}`);
         }

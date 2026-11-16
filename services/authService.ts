@@ -1,6 +1,6 @@
 import argon2 from "argon2";
 import crypto from "crypto";
-import { query } from "../db/db.js";
+import pool, { query } from "../db/db.js";
 
 export const registerUser = async (userData: {
     username: string;
@@ -45,29 +45,50 @@ export const registerUser = async (userData: {
 
 export const resetUserPassword = async (token: string, newPassword: string) => {
     const hashedToken = crypto.createHash("sha256").update(token).digest("hex");
-    const result = await query(
-        "SELECT id_uzytkownika, wygasa, token FROM tokeny_resetu WHERE token = $1",
-        [hashedToken],
-    );
-    await query("DELETE FROM tokeny_resetu WHERE token= $1", [hashedToken]);
 
-    const data = result.rows[0];
-    if (!data) {
-        throw new Error("INVALID_TOKEN");
-    }
-    if (Date.now() > data.wygasa) {
-        throw new Error("EXPIRED_TOKEN");
-    }
     const salt = crypto.randomBytes(16).toString("hex");
     const hashedPassword = await argon2.hash(newPassword + salt, {
         type: argon2.argon2id,
     });
-    const updateResult = await query(
-        "UPDATE Uzytkownicy SET haslo = $1, sol = $2 WHERE id_uzytkownika = $3",
-        [hashedPassword, salt, data.id_uzytkownika],
-    );
-    if (updateResult.rowCount === 0) {
-        throw new Error("FAILED_UPDATE_USER_PASSWORD");
+
+    // Zużycie tokenu i zmiana hasła w jednej transakcji
+    const client = await pool.connect();
+    let failure: string | null = null;
+    try {
+        await client.query("BEGIN");
+
+        // DELETE ... RETURNING: token można wykorzystać dokładnie raz, także przy równoległych żądaniach
+        const result = await client.query(
+            "DELETE FROM tokeny_resetu WHERE token = $1 RETURNING id_uzytkownika, wygasa",
+            [hashedToken],
+        );
+        const data = result.rows[0];
+
+        if (!data) {
+            failure = "INVALID_TOKEN";
+        } else if (Date.now() > new Date(data.wygasa).getTime()) {
+            failure = "EXPIRED_TOKEN";
+        } else {
+            const updateResult = await client.query(
+                "UPDATE Uzytkownicy SET haslo = $1, sol = $2 WHERE id_uzytkownika = $3",
+                [hashedPassword, salt, data.id_uzytkownika],
+            );
+            if (updateResult.rowCount === 0) {
+                failure = "FAILED_UPDATE_USER_PASSWORD";
+            }
+        }
+
+        // Wygasły token też zostaje usunięty, więc zatwierdzamy w każdym przypadku
+        await client.query("COMMIT");
+    } catch (error) {
+        await client.query("ROLLBACK").catch(() => undefined);
+        throw error;
+    } finally {
+        client.release();
+    }
+
+    if (failure) {
+        throw new Error(failure);
     }
 };
 
