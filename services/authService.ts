@@ -130,7 +130,7 @@ export const resetUserPassword = async (token: string, newPassword: string) => {
 
 export const authenticateUser = async (login: string, password: string) => {
     const result = await query(
-        "SELECT id_uzytkownika, login, haslo, sol, email, imie, nazwisko FROM Uzytkownicy WHERE login = $1 OR email = $1",
+        "SELECT id_uzytkownika, login, haslo, sol, email, imie, nazwisko, czy_deweloper FROM Uzytkownicy WHERE login = $1 OR email = $1",
         [login],
     );
 
@@ -155,5 +155,6 @@ export const authenticateUser = async (login: string, password: string) => {
         email: user.email,
         firstName: user.imie,
         lastName: user.nazwisko,
+        isDeveloper: Boolean(user.czy_deweloper),
     };
 };

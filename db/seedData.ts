@@ -3,19 +3,9 @@ import pool from "./db.js"; // W TS zwykle opuszczamy rozszerzenie .js / .ts
 import * as argon2 from "argon2";
 import * as fs from "fs";
 import * as crypto from "crypto";
+import { routeIdFor } from "../utils/routeId.js";
 
-const getDeterministicUUID = (rockName: string, routeName: string): string => {
-    const hash = crypto.createHash('sha256').update(`${rockName}-${routeName}`).digest('hex');
-    // Formatowanie do standardu UUID v4/v5 (8-4-4-4-12)
-    return [
-        hash.substring(0, 8),
-        hash.substring(8, 12),
-        '4' + hash.substring(13, 16), // Wersja 4
-        '8' + hash.substring(17, 20), // Wariant
-        hash.substring(20, 32)
-    ].join('-');
-};
-
+const getDeterministicUUID = (rockName: string, routeName: string): string => routeIdFor(rockName, routeName);
 // --- INTERFEJSY TYPÓW DLA DANYCH Z PLIKU JSON ---
 interface Route {
     name: string;
@@ -206,6 +196,28 @@ const seed = async (): Promise<void> => {
             SET haslo = EXCLUDED.haslo, sol = EXCLUDED.sol;
         `, [hashedPassword, dummySalt]);
 
+        // Użytkownicy mają jawne ID - licznik SERIAL trzeba przesunąć, inaczej pierwsza rejestracja
+        // dostałaby id 1 i skończyła się naruszeniem klucza głównego
+        await pool.query(
+            "SELECT setval(pg_get_serial_sequence('uzytkownicy', 'id_uzytkownika'), (SELECT MAX(id_uzytkownika) FROM Uzytkownicy))",
+        );
+
+        // Konto deweloperskie (narzędzia urządzenia w aplikacji). Hasło tylko z .env - nie ma go w repozytorium.
+        const devPassword = process.env.DEV_ACCOUNT_PASSWORD;
+        if (devPassword && devPassword.length >= 8) {
+            const devSalt = crypto.randomBytes(16).toString("hex");
+            const devHash = await argon2.hash(devPassword + devSalt, { type: argon2.argon2id });
+            await pool.query(`
+                INSERT INTO Uzytkownicy (login, email, haslo, sol, imie, nazwisko, czy_deweloper)
+                VALUES ('developer', 'developer@ropesync.test', $1, $2, 'Konto', 'Deweloperskie', TRUE)
+                ON CONFLICT (login) DO UPDATE
+                SET haslo = EXCLUDED.haslo, sol = EXCLUDED.sol, czy_deweloper = TRUE;
+            `, [devHash, devSalt]);
+            console.log("Konto deweloperskie 'developer' gotowe.");
+        } else {
+            console.warn("Brak DEV_ACCOUNT_PASSWORD (min. 8 znaków) w .env - konto deweloperskie pominięte.");
+        }
+
         await pool.query(`
             INSERT INTO Obserwacje (id_obserwujacego, id_obserwowanego) VALUES
               (1, 2), (1, 3)
@@ -222,22 +234,22 @@ const seed = async (): Promise<void> => {
                 INSERT INTO Przejscia (id_przejscia, data, timeline_data, notatka, id_uzytkownika, nazwa_stylu, id_drogi) VALUES
                 (
                     'p_1', '2025-03-16', 
-                    '{"timeline": [{"timestamp": 40, "height": 1.8, "events": [{"type": "clip", "clipingTime": 1.3, "force": 0.04, "belayRate": 9}]}, {"timestamp": 120, "height": 6.3, "events": [{"type": "clip", "clipingTime": 2, "force": 0.12, "belayRate": 7}]}, {"timestamp": 450, "height": 10.3, "events": [{"type": "fall", "force": 1.3, "duration": 2.5, "fallenDisnace": 4.1}]}, {"timestamp": 600, "height": 16.3, "events": [{"type": "clip", "clipingTime": 2, "force": 0.4, "belayRate": 2}]}, {"timestamp": 980, "height": 20.8, "events": [{"type": "anchor"}]}]}'::jsonb,
+                    NULL,
                     'Mocne przejście z małym lotem w połowie.', 1, 'RP', $1
                 ),
                 (
                     'p_2', '2025-04-02', 
-                    '{"timeline": [{"timestamp": 30, "height": 2.0, "events": [{"type": "clip", "clipingTime": 1.0, "force": 0.02, "belayRate": 5}]}, {"timestamp": 150, "height": 9.5, "events": [{"type": "clip", "clipingTime": 1.5, "force": 0.08, "belayRate": 6}]}, {"timestamp": 420, "height": 18.0, "events": [{"type": "anchor"}]}]}'::jsonb,
+                    NULL,
                     'Czysty flesz / OS.', 1, 'OS', $2
                 ),
                 (
                     'p_3', '2025-04-10', 
-                    '{"timeline": [{"timestamp": 50, "height": 3.0, "events": [{"type": "fall", "force": 2.1, "duration": 1.8, "fallenDisnace": 2.5}]}, {"timestamp": 200, "height": 11.0, "events": [{"type": "clip", "clipingTime": 2.5, "force": 0.5, "belayRate": 4}]}, {"timestamp": 550, "height": 20.0, "events": [{"type": "anchor"}]}]}'::jsonb,
+                    NULL,
                     'Walka z drogą.', 2, 'Flash', $3
                 )
                 ON CONFLICT (id_przejscia) DO NOTHING;
             `, [routeIds[0], routeIds[1], routeIds[2]]);
-            console.log("Przejścia z osiami czasu (Timeline) podpięte pod rzeczywiste drogi!");
+            console.log("Przykładowe przejścia (bez danych z urządzenia) podpięte pod rzeczywiste drogi.");
         } else {
             console.log("Za mało dróg w pliku JSON, aby przypisać testowe przejścia (wymagane min. 3).");
         }

@@ -11,7 +11,8 @@
         "test": "echo \"Error: no test specified\" && exit 1",
         "db:init": "tsx db/initDb.ts",
         "db:migrate": "tsx db/migrate.ts",
-        "db:seed": "tsx db/seedData.ts"
+        "db:seed": "tsx db/seedData.ts",
+        "db:add-gym": "tsx db/addGym.ts"
     },
     "repository": {
         "type": "git",

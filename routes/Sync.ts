@@ -4,59 +4,139 @@ import pool from "../db/db.js";
 
 const router = express.Router();
 
-// Tabele katalogu wysyłane do aplikacji mobilnej. Klucze i kolumny odpowiadają
-// lokalnej bazie SQLite w telefonie (database/catalog/applyCatalog.ts w aplikacji).
-const CATALOG_QUERIES: Record<string, string> = {
-    typy_skaly: "SELECT materia FROM Typy_skaly",
-    skale_linowe: "SELECT francuska, kurtyki, yds, przymiotnikowa FROM Skale_linowe",
-    skale_boulderowe: "SELECT font, hueco, krakowska_boulderowa FROM Skale_boulderowe",
-    style_przejscia: "SELECT nazwa_stylu FROM Style_przejscia",
-    rejony: "SELECT id_rejonu, nazwa_rejonu, kraj, szerokosc_geograficzna, dlugosc_geograficzna FROM Rejony",
-    sektory: "SELECT id_sektoru, nazwa_sektoru, id_rejonu, szerokosc_geograficzna, dlugosc_geograficzna FROM Sektory",
-    skaly: "SELECT id_skaly, id_sektoru, nazwa_skaly, szerokosc_geograficzna, dlugosc_geograficzna, materia FROM Skaly",
-    drogi: "SELECT id_drogi, typ_drogi, nazwa_drogi, id_skaly, data_utworzenia::TEXT AS data_utworzenia, opis FROM Drogi",
-    drogi_sportowe_szczegoly:
-        "SELECT id_drogi, dlugosc_drogi, liczba_ringow, stanowisko, skala_linowa FROM Drogi_sportowe_szczegoly",
-    trady_szczegoly:
-        "SELECT id_drogi, dlugosc_drogi, czy_stanowiska::INT AS czy_stanowiska, potrzebny_sprzet, skala_linowa FROM Trady_szczegoly",
-    bouldery_szczegoly:
-        "SELECT id_drogi, wysokosc, liczba_potrzebnych_crashpadow, skala_boulderowa FROM Bouldery_szczegoly",
-};
+// Tabele katalogu wysyłane do aplikacji mobilnej. Klucze i kolumny odpowiadają lokalnej
+// bazie SQLite w telefonie (database/catalog/applyCatalog.ts w aplikacji).
+// Kolejność ma znaczenie: rodzic przed dzieckiem (klucze obce przy wstawianiu w telefonie).
+const CATALOG: { name: string; columns: string; key: string }[] = [
+    { name: "typy_skaly", key: "materia", columns: "materia" },
+    { name: "skale_linowe", key: "francuska", columns: "francuska, kurtyki, yds, przymiotnikowa" },
+    { name: "skale_boulderowe", key: "font", columns: "font, hueco, krakowska_boulderowa" },
+    { name: "style_przejscia", key: "nazwa_stylu", columns: "nazwa_stylu" },
+    {
+        name: "rejony",
+        key: "id_rejonu",
+        columns: "id_rejonu, nazwa_rejonu, kraj, szerokosc_geograficzna, dlugosc_geograficzna, czy_sztuczny::INT AS czy_sztuczny",
+    },
+    { name: "sektory", key: "id_sektoru", columns: "id_sektoru, nazwa_sektoru, id_rejonu, szerokosc_geograficzna, dlugosc_geograficzna" },
+    { name: "skaly", key: "id_skaly", columns: "id_skaly, id_sektoru, nazwa_skaly, szerokosc_geograficzna, dlugosc_geograficzna, materia" },
+    {
+        name: "drogi",
+        key: "id_drogi",
+        columns: "id_drogi, typ_drogi, nazwa_drogi, id_skaly, data_utworzenia::TEXT AS data_utworzenia, opis, id_autora",
+    },
+    { name: "drogi_sportowe_szczegoly", key: "id_drogi", columns: "id_drogi, dlugosc_drogi, liczba_ringow, stanowisko, skala_linowa" },
+    {
+        name: "trady_szczegoly",
+        key: "id_drogi",
+        columns: "id_drogi, dlugosc_drogi, czy_stanowiska::INT AS czy_stanowiska, potrzebny_sprzet, skala_linowa",
+    },
+    { name: "bouldery_szczegoly", key: "id_drogi", columns: "id_drogi, wysokosc, liczba_potrzebnych_crashpadow, skala_boulderowa" },
+];
 
-// Katalog dla trybu offline. Klient podaje ostatnią znaną wersję; gdy nic się nie zmieniło,
-// dostaje tylko { changed: false }. W przeciwnym razie dostaje komplet tabel.
-// Wymaga migracji 002_catalog_version (npm run db:migrate).
-// TODO - dokumentacja swagger
+// Zapas na transakcje, które zaczęły się przed wydaniem kursora, a zatwierdziły po nim.
+// Telefon robi upsert, więc powtórzone wiersze nie szkodzą.
+const CURSOR_OVERLAP_MS = 5000;
+
+/**
+ * @openapi
+ * /sync/catalog:
+ *   get:
+ *     tags:
+ *       - Sync
+ *     summary: Katalog dróg do pracy offline (pełny albo różnica)
+ *     description: |
+ *       Zwraca katalog (rejony, sektory, skały, drogi, szczegóły dróg i słowniki) do lokalnej bazy telefonu.
+ *       - bez parametrów – pełny katalog i kursor (`mode: "full"`),
+ *       - `since=<kursor>` – tylko wiersze zmienione od kursora i klucze usuniętych (`mode: "delta"`),
+ *       - `version=<wersja>` – tryb zgodności ze starszą aplikacją: pełny katalog albo `changed: false`.
+ *       Kursor z odpowiedzi należy podać przy następnym zapytaniu. Wszystkie tabele są czytane z jednej migawki bazy.
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: since
+ *         schema:
+ *           type: string
+ *           format: date-time
+ *         description: Kursor z poprzedniej odpowiedzi
+ *       - in: query
+ *         name: version
+ *         schema:
+ *           type: string
+ *         description: (przestarzałe) ostatnia znana wersja katalogu
+ *     responses:
+ *       200:
+ *         description: Katalog albo jego różnica
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/CatalogResponse'
+ *       400:
+ *         description: Nieprawidłowy kursor
+ *       401:
+ *         description: Brak autoryzacji
+ *       500:
+ *         description: Błąd serwera
+ */
 router.get("/catalog", authenticateAccesJWT, async (req: Request, res: Response) => {
-    const clientVersion = typeof req.query.version === "string" ? req.query.version : null;
+    const sinceRaw = typeof req.query.since === "string" ? req.query.since : "";
+    const legacyVersion = typeof req.query.version === "string" ? req.query.version : null;
+
+    let since: Date | null = null;
+    if (sinceRaw) {
+        const parsed = new Date(sinceRaw);
+        if (Number.isNaN(parsed.getTime())) {
+            return res.status(400).json({ message: "Nieprawidłowy parametr since (ISO 8601)" });
+        }
+        since = new Date(parsed.getTime() - CURSOR_OVERLAP_MS);
+    }
 
     const client = await pool.connect();
     try {
-        // Jedna migawka bazy dla wersji i wszystkich tabel
+        // Jedna migawka bazy dla kursora, wersji i wszystkich tabel
         await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
 
-        const versionResult = await client.query(
-            "SELECT wersja::TEXT AS wersja FROM Katalog_wersja WHERE id = 1",
+        const meta = await client.query(
+            "SELECT now() AS now, (SELECT wersja::TEXT FROM Katalog_wersja WHERE id = 1) AS wersja",
         );
-        const version: string | undefined = versionResult.rows[0]?.wersja;
-        if (!version) {
-            await client.query("ROLLBACK");
-            return res.status(500).json({ message: "Brak wersji katalogu" });
-        }
+        const cursor = new Date(meta.rows[0].now).toISOString();
+        const version: string | null = meta.rows[0].wersja;
 
-        if (clientVersion === version) {
+        // Starsza aplikacja: bez zmian od jej wersji -> nic nie wysyłamy
+        if (!since && legacyVersion !== null && legacyVersion === version) {
             await client.query("COMMIT");
-            return res.json({ version, changed: false });
+            return res.json({ mode: "unchanged", changed: false, version, cursor });
         }
 
         const tables: Record<string, unknown[]> = {};
-        for (const [name, sql] of Object.entries(CATALOG_QUERIES)) {
-            const result = await client.query(sql);
-            tables[name] = result.rows;
+        const deleted: Record<string, string[]> = {};
+
+        for (const table of CATALOG) {
+            const result = since
+                ? await client.query(`SELECT ${table.columns} FROM ${table.name} WHERE zmieniono > $1`, [since])
+                : await client.query(`SELECT ${table.columns} FROM ${table.name}`);
+            tables[table.name] = result.rows;
+        }
+
+        if (since) {
+            const removed = await client.query(
+                "SELECT tabela, klucz FROM Katalog_usuniete WHERE usunieto > $1",
+                [since],
+            );
+            for (const row of removed.rows) {
+                (deleted[row.tabela] ??= []).push(row.klucz);
+            }
         }
 
         await client.query("COMMIT");
-        return res.json({ version, changed: true, tables });
+        return res.json({
+            mode: since ? "delta" : "full",
+            changed: true,
+            version,
+            cursor,
+            tables,
+            deleted,
+        });
     } catch (error) {
         await client.query("ROLLBACK").catch(() => undefined);
         console.error("Catalog sync error:", error);

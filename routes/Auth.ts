@@ -82,6 +82,9 @@ interface JwtPayload {
  *                   type: string
  *                 email:
  *                   type: string
+ *                 isDeveloper:
+ *                   type: boolean
+ *                   description: Konto deweloperskie (narzędzia urządzenia w aplikacji)
  *       400:
  *         description: Login and password are required
  *       401:
@@ -135,6 +138,8 @@ router.post("/login", async (req: Request, res: Response) => {
             firstName: user.firstName,
             lastName: user.lastName,
             email: user.email,
+            // Konto deweloperskie: aplikacja pokazuje narzędzia urządzenia (dane na żywo, eksport)
+            isDeveloper: user.isDeveloper,
         });
     } catch (error: any) {
         if (error.message === "INVALID_CREDENTIALS") {
@@ -331,8 +336,27 @@ router.post("/refresh", async (req: Request, res: Response) => {
     }
 });
 
-// Wylogowanie: unieważnia przekazany refresh token. Zawsze odpowiada 200.
-// TODO - dokumentacja swagger
+/**
+ * @openapi
+ * /auth/logout:
+ *   post:
+ *     tags:
+ *       - Auth
+ *     summary: Wylogowanie
+ *     description: Unieważnia przekazany refresh token (usuwa jego skrót z Tokeny_odswiezania). Zawsze odpowiada 200, także dla nieznanego tokenu.
+ *     security: []
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               refreshToken:
+ *                 type: string
+ *     responses:
+ *       200:
+ *         description: Wylogowano
+ */
 router.post("/logout", async (req: Request, res: Response) => {
     const { refreshToken } = req.body ?? {};
     if (typeof refreshToken === "string" && refreshToken.length > 0) {

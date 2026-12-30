@@ -136,7 +136,7 @@ router.get("/me", authenticateAccesJWT, async (req: Request, res: Response) => {
         const userId = (req.user as any).id;
 
         const result = await query(
-            "SELECT id_uzytkownika, login, email, imie, nazwisko FROM Uzytkownicy WHERE id_uzytkownika = $1",
+            "SELECT id_uzytkownika, login, email, imie, nazwisko, czy_deweloper FROM Uzytkownicy WHERE id_uzytkownika = $1",
             [userId],
         );
 
@@ -154,6 +154,7 @@ router.get("/me", authenticateAccesJWT, async (req: Request, res: Response) => {
                 email: user.email,
                 firstName: user.imie,
                 lastName: user.nazwisko,
+                isDeveloper: Boolean(user.czy_deweloper),
             },
         });
     } catch (error) {

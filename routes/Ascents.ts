@@ -1,12 +1,66 @@
 import express, { Request, Response } from "express";
 import authenticateAccesJWT from "../utils/authenticateJWT.js";
-import { query } from "../db/db.js";
+import pool, { query } from "../db/db.js";
+import {
+    TimelineV2,
+    isEmptyTimeline,
+    styleConflictsWithTimeline,
+    validateTimeline,
+} from "../utils/timeline.js";
+import { Measurement, parseMeasurement } from "../utils/measurement.js";
 
 const router = express.Router();
 
 const isIsoDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value);
 
-// TODO - dokumnetacja 
+const safeJson = (value: string): unknown => {
+    try {
+        return JSON.parse(value);
+    } catch {
+        return null;
+    }
+};
+
+// Podsumowanie pomiaru dołączane do przejścia (NULL, gdy przejście dodane ręcznie)
+const MEASUREMENT_JSON = `(SELECT json_build_object(
+        'id_sesji', pw.id_sesji, 'id_urzadzenia', pw.id_urzadzenia,
+        'start_pomiaru', pw.start_pomiaru, 'koniec_pomiaru', pw.koniec_pomiaru,
+        'max_wysokosc', pw.max_wysokosc, 'min_wysokosc', pw.min_wysokosc, 'max_sila', pw.max_sila,
+        'liczba_zdarzen', pw.liczba_zdarzen, 'utracone_proc', pw.utracone_proc, 'oprogramowanie', pw.oprogramowanie)
+    FROM Pomiary_wyciagow pw WHERE pw.id_przejscia = p.id_przejscia) AS pomiar`;
+
+/**
+ * @openapi
+ * /ascents/sync-diff:
+ *   post:
+ *     tags:
+ *       - Ascents
+ *     summary: (przestarzałe) Porównanie list przejść telefonu i serwera
+ *     description: |
+ *       Starszy mechanizm synchronizacji, zastąpiony przez GET /ascents/changes. Klient wysyła ID przejść,
+ *       które zna; serwer zwraca przejścia, których klient nie ma, oraz ID, których nie ma już na serwerze.
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               ascentsUUID:
+ *                 type: array
+ *                 maxItems: 20000
+ *                 items:
+ *                   type: string
+ *     responses:
+ *       200:
+ *         description: Brakujące przejścia (ascents) i ID usunięte na serwerze (missingIds)
+ *       400:
+ *         description: ascentsUUID nie jest tablicą
+ *       401:
+ *         description: Brak autoryzacji
+ */
 router.post("/sync-diff", authenticateAccesJWT, async (req: Request, res: Response) => {	
    try {
 		const userId = (req.user as any).id;
@@ -99,10 +153,50 @@ router.get("/count", authenticateAccesJWT, async (req: Request, res: Response) =
     }
 });
 
-// Synchronizacja różnicowa: przejścia zmienione i usunięte od podanego kursora.
-// Bez "since" zwraca wszystkie przejścia użytkownika (pierwsza synchronizacja).
-// Wymaga migracji 001_ascent_sync (npm run db:migrate).
-// TODO - dokumentacja swagger
+/**
+ * @openapi
+ * /ascents/changes:
+ *   get:
+ *     tags:
+ *       - Ascents
+ *     summary: Zmiany w przejściach od kursora (synchronizacja różnicowa)
+ *     description: |
+ *       Zwraca przejścia użytkownika dodane lub zmienione od `since` (z timeline_data i podsumowaniem pomiaru)
+ *       oraz ID przejść usuniętych (nagrobki). Bez `since` – wszystkie przejścia (pierwsza synchronizacja,
+ *       np. po ponownej instalacji aplikacji). Kursor z odpowiedzi należy podać przy następnym zapytaniu;
+ *       serwer cofa go o 5 s, a klient robi upsert, więc powtórzone wiersze nie szkodzą.
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: since
+ *         schema:
+ *           type: string
+ *           format: date-time
+ *     responses:
+ *       200:
+ *         description: Zmienione przejścia, usunięte ID i nowy kursor
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 ascents:
+ *                   type: array
+ *                   items:
+ *                     $ref: '#/components/schemas/Ascent'
+ *                 deletedIds:
+ *                   type: array
+ *                   items:
+ *                     type: string
+ *                 cursor:
+ *                   type: string
+ *                   format: date-time
+ *       400:
+ *         description: Nieprawidłowy kursor
+ *       401:
+ *         description: Brak autoryzacji
+ */
 router.get("/changes", authenticateAccesJWT, async (req: Request, res: Response) => {
     const userId = (req.user as any).id;
     const sinceRaw = typeof req.query.since === "string" ? req.query.since : "";
@@ -130,7 +224,8 @@ router.get("/changes", authenticateAccesJWT, async (req: Request, res: Response)
                 p.notatka,
                 p.id_uzytkownika,
                 p.nazwa_stylu,
-                p.id_drogi
+                p.id_drogi,
+                ${MEASUREMENT_JSON}
             FROM Przejscia p
             WHERE p.id_uzytkownika = $1
             AND ($2::timestamptz IS NULL OR p.updated_at > $2)
@@ -233,8 +328,13 @@ router.get("/", authenticateAccesJWT, async (req: Request, res: Response) => {
  *   post:
  *     tags:
  *       - Ascents
- *     summary: Add a new ascent
- *     description: Records a new climbing ascent for the user.
+ *     summary: Dodanie przejścia (ręcznie albo z urządzenia)
+ *     description: |
+ *       Zapisuje przejście użytkownika. ID przejścia generuje klient (UUID), więc żądanie jest idempotentne:
+ *       ponowienie tej samej synchronizacji zwraca 200 bez duplikatu.
+ *       Przejście z urządzenia RopeSync zawiera `timeline_data` w formacie v2 (zdarzenia, wysokość, siła)
+ *       i `pomiar` (podsumowanie sesji) – oba są zapisywane w jednej transakcji.
+ *       Jeśli w timeline jest odpadnięcie lub blok, styl nie może być OS, Flash ani RP.
  *     security:
  *       - bearerAuth: []
  *     requestBody:
@@ -242,67 +342,42 @@ router.get("/", authenticateAccesJWT, async (req: Request, res: Response) => {
  *       content:
  *         application/json:
  *           schema:
- *             type: object
- *             required:
- *               - id_drogi
- *               - data
- *             properties:
- *               id_drogi:
- *                 type: string
- *               data:
- *                 type: string
- *                 example: "2023-10-27"
- *               notatka:
- *                 type: string
- *               nazwa_stylu:
- *                 type: string
- *                 example: "RP"
- *               timeline_data:
- *                 type: object
- *               id_przejscia:
- *                 type: string
+ *             $ref: '#/components/schemas/NewAscent'
  *     responses:
  *       201:
- *         description: Ascent saved successfully
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 message:
- *                   type: string
- *                 ascent:
- *                   $ref: '#/components/schemas/Ascent'
+ *         description: Przejście zapisane
+ *       200:
+ *         description: Przejście było już zapisane (ponowienie)
  *       400:
- *         description: Missing required fields or invalid data
+ *         description: Błąd walidacji (data, styl, timeline_data, pomiar)
  *       401:
- *         description: Unauthorized
+ *         description: Brak autoryzacji
  *       404:
- *         description: Route not found
+ *         description: Droga nie istnieje
+ *       409:
+ *         description: Przejście lub sesja o tym ID należy do innego użytkownika
  *       500:
- *         description: Server error during ascent creation
+ *         description: Błąd serwera
  */
 router.post("/", authenticateAccesJWT, async (req: Request, res: Response) => {
-    const userId = Number((req.user as any)?.id);
-    const { data, id_drogi, timeline_data, notatka, nazwa_stylu, id_przejscia } =
+    const userId = Number(req.user?.id);
+    const { data, id_drogi, timeline_data, notatka, nazwa_stylu, id_przejscia, pomiar } =
         req.body ?? {};
-	
+
     if (!Number.isInteger(userId) || userId <= 0) {
         return res.status(401).json({ message: "Nieprawidłowy użytkownik" });
     }
-
     if (!id_przejscia || typeof id_przejscia !== "string" || id_przejscia.length > 64) {
         return res.status(400).json({ message: "Brak lub nieprawidłowe id_przejscia" });
     }
-
     if (!id_drogi || typeof id_drogi !== "string") {
         return res.status(400).json({ message: "Brak id_drogi" });
     }
-
     if (!data || typeof data !== "string" || !isIsoDate(data)) {
-        return res
-            .status(400)
-            .json({ message: "Nieprawidłowa data (YYYY-MM-DD)" });
+        return res.status(400).json({ message: "Nieprawidłowa data (YYYY-MM-DD)" });
+    }
+    if (notatka !== undefined && notatka !== null && (typeof notatka !== "string" || notatka.length > 2000)) {
+        return res.status(400).json({ message: "Notatka może mieć maks. 2000 znaków" });
     }
 
     const style =
@@ -310,38 +385,50 @@ router.post("/", authenticateAccesJWT, async (req: Request, res: Response) => {
             ? nazwa_stylu.trim()
             : "RP";
 
-    try {
-        const routeExists = await query(
-            "SELECT 1 FROM Drogi WHERE id_drogi = $1",
-            [id_drogi],
-        );
+    // Timeline: brak (przejście ręczne) albo format v2 z urządzenia
+    let timeline: TimelineV2 | null = null;
+    if (!isEmptyTimeline(timeline_data)) {
+        const parsed = typeof timeline_data === "string" ? safeJson(timeline_data) : timeline_data;
+        const timelineError = validateTimeline(parsed);
+        if (timelineError) {
+            return res.status(400).json({ message: `timeline_data: ${timelineError}` });
+        }
+        timeline = parsed as TimelineV2;
+        if (styleConflictsWithTimeline(style, timeline)) {
+            return res.status(400).json({
+                message: "Odpadnięcie lub blok wyklucza styl OS, Flash i RP",
+            });
+        }
+    }
 
+    let measurement: Measurement | null = null;
+    if (pomiar !== undefined && pomiar !== null) {
+        const result = parseMeasurement(pomiar);
+        if (typeof result === "string") {
+            return res.status(400).json({ message: `pomiar: ${result}` });
+        }
+        measurement = result;
+    }
+
+    const client = await pool.connect();
+    try {
+        await client.query("BEGIN");
+
+        const routeExists = await client.query("SELECT 1 FROM Drogi WHERE id_drogi = $1", [id_drogi]);
         if ((routeExists.rowCount ?? 0) === 0) {
-            return res
-                .status(404)
-                .json({ message: "Droga o podanym id_drogi nie istnieje" });
+            await client.query("ROLLBACK");
+            return res.status(404).json({ message: "Droga o podanym id_drogi nie istnieje" });
         }
 
-        const inserted = await query(
-            `INSERT INTO Przejscia (
-                id_przejscia,
-                data,
-                notatka,
-                timeline_data,
-                id_uzytkownika,
-                nazwa_stylu,
-                id_drogi
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7)
-            ON CONFLICT (id_przejscia) DO NOTHING`,
+        const inserted = await client.query(
+            `INSERT INTO Przejscia (id_przejscia, data, notatka, timeline_data, id_uzytkownika, nazwa_stylu, id_drogi)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
+             ON CONFLICT (id_przejscia) DO NOTHING`,
             [
                 id_przejscia,
                 data,
                 notatka ?? null,
-                timeline_data == null
-                    ? null
-                    : typeof timeline_data === "string"
-                      ? timeline_data
-                      : JSON.stringify(timeline_data),
+                timeline ? JSON.stringify(timeline) : null,
                 userId,
                 style,
                 id_drogi,
@@ -350,41 +437,68 @@ router.post("/", authenticateAccesJWT, async (req: Request, res: Response) => {
 
         // Idempotencja: ponowiona synchronizacja tego samego przejścia nie jest błędem
         if ((inserted.rowCount ?? 0) === 0) {
-            const owner = await query(
+            const owner = await client.query(
                 "SELECT id_uzytkownika FROM Przejscia WHERE id_przejscia = $1",
                 [id_przejscia],
             );
+            await client.query("ROLLBACK");
             if (Number(owner.rows[0]?.id_uzytkownika) !== userId) {
-                return res
-                    .status(409)
-                    .json({ message: "Przejście o takim id już istnieje" });
+                return res.status(409).json({ message: "Przejście o takim id już istnieje" });
             }
             return res.json({ message: "Przejście było już zapisane" });
         }
 
+        if (measurement) {
+            const savedMeasurement = await client.query(
+                `INSERT INTO Pomiary_wyciagow (id_sesji, id_urzadzenia, start_pomiaru, koniec_pomiaru,
+                    max_wysokosc, min_wysokosc, max_sila, liczba_zdarzen, utracone_proc, oprogramowanie, id_przejscia)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                 ON CONFLICT DO NOTHING`,
+                [
+                    measurement.id_sesji,
+                    measurement.id_urzadzenia,
+                    measurement.start_pomiaru,
+                    measurement.koniec_pomiaru,
+                    measurement.max_wysokosc,
+                    measurement.min_wysokosc,
+                    measurement.max_sila,
+                    measurement.liczba_zdarzen,
+                    measurement.utracone_proc,
+                    measurement.oprogramowanie,
+                    id_przejscia,
+                ],
+            );
+            // Ta sama sesja przypisana już do innego przejścia
+            if ((savedMeasurement.rowCount ?? 0) === 0) {
+                await client.query("ROLLBACK");
+                return res.status(409).json({ message: "Ta sesja pomiarowa jest już przypisana do innego przejścia" });
+            }
+        }
+
+        await client.query("COMMIT");
         return res.status(201).json({
             message: "Przejście zapisane",
             ascent: {
-                id_przejscia: id_przejscia,
+                id_przejscia,
                 data,
                 id_drogi,
                 notatka: notatka ?? null,
-                timeline_data,
+                timeline_data: timeline,
                 nazwa_stylu: style,
                 id_uzytkownika: userId,
+                pomiar: measurement,
             },
         });
     } catch (error) {
+        await client.query("ROLLBACK").catch(() => undefined);
         // 23503 = naruszenie klucza obcego (np. nieznany styl przejścia)
         if ((error as { code?: string })?.code === "23503") {
-            return res
-                .status(400)
-                .json({ message: "Nieprawidłowy styl przejścia lub droga" });
+            return res.status(400).json({ message: "Nieprawidłowy styl przejścia lub droga" });
         }
         console.error("Create ascent error:", error);
-        return res
-            .status(500)
-            .json({ message: "Błąd serwera podczas zapisu przejścia" });
+        return res.status(500).json({ message: "Błąd serwera podczas zapisu przejścia" });
+    } finally {
+        client.release();
     }
 });
 
@@ -441,7 +555,8 @@ router.get("/:ascentId", authenticateAccesJWT, async (req: Request, res: Respons
                 COALESCE((SELECT sl_w.kurtyki FROM Skale_linowe sl_w WHERE sl_w.francuska = COALESCE(ds.skala_linowa, dt.skala_linowa)), db.skala_boulderowa) AS wycena,
                 u.imie,
                 u.nazwisko,
-                u.login AS username
+                u.login AS username,
+                ${MEASUREMENT_JSON}
             FROM Przejscia p
             LEFT JOIN Drogi d ON p.id_drogi = d.id_drogi
             LEFT JOIN Drogi_sportowe_szczegoly ds ON ds.id_drogi = d.id_drogi

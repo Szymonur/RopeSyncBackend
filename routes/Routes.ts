@@ -1,6 +1,7 @@
 import express, { Request, Response } from "express";
 import authenticateAccesJWT from "../utils/authenticateJWT.js";
-import { query } from "../db/db.js";
+import pool, { query } from "../db/db.js";
+import { normalizeName, routeIdFor } from "../utils/routeId.js";
 
 const router = express.Router();
 
@@ -235,5 +236,204 @@ router.get("/:id", authenticateAccesJWT, async (req: Request, res: Response) => 
 
 
 
+
+const ROUTE_TYPES = ["Sport", "Trad", "Mixed trad", "Boulder"];
+const MAX_NAME_LENGTH = 100;
+const MAX_DESCRIPTION_LENGTH = 1000;
+
+const optionalInt = (value: unknown, min: number, max: number): number | null | undefined => {
+    if (value === undefined || value === null || value === "") return null;
+    const n = Number(value);
+    return Number.isInteger(n) && n >= min && n <= max ? n : undefined;
+};
+
+/**
+ * @openapi
+ * /routes:
+ *   post:
+ *     tags:
+ *       - Routes
+ *     summary: Dodanie nowej drogi przez użytkownika
+ *     description: |
+ *       Droga trafia do katalogu widocznego dla wszystkich. Należy podać dokładnie jedno z pól:
+ *       `id_skaly` (droga w skałach) albo `id_rejonu` sztucznej ścianki (wtedy tylko typ `Sport`).
+ *       ID drogi jest deterministyczne (SHA-256 z nazwy skały i nazwy drogi), więc telefon offline liczy
+ *       je sam; jeśli klient poda `id_drogi`, musi się ono zgadzać z wyliczonym. Ponowne dodanie tej samej
+ *       drogi zwraca istniejący rekord (200) – żądanie jest idempotentne.
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/NewRoute'
+ *     responses:
+ *       201:
+ *         description: Droga dodana
+ *       200:
+ *         description: Taka droga już istnieje (zwrócono istniejącą)
+ *       400:
+ *         description: Błąd walidacji (typ, wycena, skała, ścianka)
+ *       401:
+ *         description: Brak autoryzacji
+ *       404:
+ *         description: Nie znaleziono skały lub ścianki
+ *       409:
+ *         description: Konflikt identyfikatora drogi
+ *       500:
+ *         description: Błąd serwera
+ */
+router.post("/", authenticateAccesJWT, async (req: Request, res: Response) => {
+    const userId = Number(req.user?.id);
+    const body = req.body ?? {};
+
+    const name = typeof body.nazwa_drogi === "string" ? normalizeName(body.nazwa_drogi) : "";
+    if (name.length === 0 || name.length > MAX_NAME_LENGTH) {
+        return res.status(400).json({ message: `Nazwa drogi: 1-${MAX_NAME_LENGTH} znaków` });
+    }
+    const type = body.typ_drogi;
+    if (!ROUTE_TYPES.includes(type)) {
+        return res.status(400).json({ message: `typ_drogi: ${ROUTE_TYPES.join(", ")}` });
+    }
+    const hasRock = body.id_skaly !== undefined && body.id_skaly !== null;
+    const hasGym = body.id_rejonu !== undefined && body.id_rejonu !== null;
+    if (hasRock === hasGym) {
+        return res.status(400).json({ message: "Podaj dokładnie jedno z pól: id_skaly albo id_rejonu (ścianka)" });
+    }
+    const grade = typeof body.wycena === "string" ? body.wycena.trim().toLowerCase() : "";
+    if (!grade) {
+        return res.status(400).json({ message: "Brak wyceny (klucz skali francuskiej albo Font)" });
+    }
+    const description =
+        typeof body.opis === "string" && body.opis.trim().length > 0 ? body.opis.trim() : null;
+    if (description && description.length > MAX_DESCRIPTION_LENGTH) {
+        return res.status(400).json({ message: `Opis może mieć maks. ${MAX_DESCRIPTION_LENGTH} znaków` });
+    }
+    const length = optionalInt(body.dlugosc_drogi, 1, 2000);
+    const bolts = optionalInt(body.liczba_ringow, 0, 200);
+    if (length === undefined || bolts === undefined) {
+        return res.status(400).json({ message: "dlugosc_drogi i liczba_ringow muszą być liczbami całkowitymi" });
+    }
+    const boulderHeight = Number(body.wysokosc);
+    if (type === "Boulder" && !(boulderHeight > 0 && boulderHeight <= 50)) {
+        return res.status(400).json({ message: "Boulder wymaga wysokości (m)" });
+    }
+
+    const client = await pool.connect();
+    try {
+        await client.query("BEGIN");
+
+        // Skała docelowa i informacja, czy to sztuczna ścianka
+        const rockResult = hasRock
+            ? await client.query(
+                  `SELECT s.id_skaly, s.nazwa_skaly, r.czy_sztuczny
+                   FROM Skaly s
+                   JOIN Sektory sek ON sek.id_sektoru = s.id_sektoru
+                   JOIN Rejony r ON r.id_rejonu = sek.id_rejonu
+                   WHERE s.id_skaly = $1`,
+                  [Number(body.id_skaly)],
+              )
+            : await client.query(
+                  `SELECT s.id_skaly, s.nazwa_skaly, r.czy_sztuczny
+                   FROM Rejony r
+                   JOIN Sektory sek ON sek.id_rejonu = r.id_rejonu
+                   JOIN Skaly s ON s.id_sektoru = sek.id_sektoru
+                   WHERE r.id_rejonu = $1
+                   ORDER BY s.id_skaly
+                   LIMIT 1`,
+                  [Number(body.id_rejonu)],
+              );
+        const rock = rockResult.rows[0];
+        if (!rock) {
+            await client.query("ROLLBACK");
+            return res.status(404).json({ message: hasRock ? "Nie znaleziono skały" : "Nie znaleziono ścianki" });
+        }
+        if (hasGym && !rock.czy_sztuczny) {
+            await client.query("ROLLBACK");
+            return res.status(400).json({ message: "Podany rejon nie jest sztuczną ścianką" });
+        }
+        if (rock.czy_sztuczny && type !== "Sport") {
+            await client.query("ROLLBACK");
+            return res.status(400).json({ message: "Na sztucznej ściance można dodać tylko drogę typu Sport" });
+        }
+
+        const routeId = routeIdFor(rock.nazwa_skaly, name);
+        if (body.id_drogi !== undefined && body.id_drogi !== routeId) {
+            await client.query("ROLLBACK");
+            return res.status(400).json({ message: "id_drogi nie zgadza się z nazwą skały i drogi", id_drogi: routeId });
+        }
+
+        // Wycena musi istnieć w słowniku odpowiedniej skali
+        const gradeResult =
+            type === "Boulder"
+                ? await client.query("SELECT 1 FROM Skale_boulderowe WHERE font = $1", [grade])
+                : await client.query("SELECT 1 FROM Skale_linowe WHERE francuska = $1", [grade]);
+        if ((gradeResult.rowCount ?? 0) === 0) {
+            await client.query("ROLLBACK");
+            return res.status(400).json({ message: "Nieznana wycena" });
+        }
+
+        const inserted = await client.query(
+            `INSERT INTO Drogi (id_drogi, typ_drogi, nazwa_drogi, id_skaly, opis, id_autora)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             ON CONFLICT DO NOTHING`,
+            [routeId, type, name, rock.id_skaly, description, userId],
+        );
+
+        if ((inserted.rowCount ?? 0) === 0) {
+            // Ta sama droga już jest (np. ponowiona synchronizacja) -> idempotentnie zwracamy istniejącą
+            const existing = await client.query(
+                "SELECT id_drogi, typ_drogi, nazwa_drogi, id_skaly FROM Drogi WHERE id_drogi = $1",
+                [routeId],
+            );
+            await client.query("ROLLBACK");
+            const route = existing.rows[0];
+            if (route && route.id_skaly === rock.id_skaly && route.nazwa_drogi === name) {
+                return res.json({ message: "Droga już istnieje", route });
+            }
+            return res.status(409).json({ message: "Droga o takiej nazwie już istnieje na tej skale" });
+        }
+
+        if (type === "Sport") {
+            await client.query(
+                `INSERT INTO Drogi_sportowe_szczegoly (id_drogi, dlugosc_drogi, liczba_ringow, skala_linowa)
+                 VALUES ($1, $2, $3, $4)`,
+                [routeId, length, bolts, grade],
+            );
+        } else if (type === "Boulder") {
+            await client.query(
+                `INSERT INTO Bouldery_szczegoly (id_drogi, wysokosc, skala_boulderowa) VALUES ($1, $2, $3)`,
+                [routeId, boulderHeight, grade],
+            );
+        } else {
+            await client.query(
+                `INSERT INTO Trady_szczegoly (id_drogi, dlugosc_drogi, skala_linowa) VALUES ($1, $2, $3)`,
+                [routeId, length, grade],
+            );
+        }
+
+        await client.query("COMMIT");
+        return res.status(201).json({
+            message: "Droga dodana",
+            route: {
+                id_drogi: routeId,
+                typ_drogi: type,
+                nazwa_drogi: name,
+                id_skaly: rock.id_skaly,
+                nazwa_skaly: rock.nazwa_skaly,
+                wycena: grade,
+                opis: description,
+                id_autora: userId,
+            },
+        });
+    } catch (error) {
+        await client.query("ROLLBACK").catch(() => undefined);
+        console.error("Create route error:", error);
+        return res.status(500).json({ message: "Błąd serwera podczas dodawania drogi" });
+    } finally {
+        client.release();
+    }
+});
 
 export default router;
