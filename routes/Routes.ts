@@ -2,6 +2,7 @@ import express, { Request, Response } from "express";
 import authenticateAccesJWT from "../utils/authenticateJWT.js";
 import pool, { query } from "../db/db.js";
 import { normalizeName, routeIdFor } from "../utils/routeId.js";
+import { likePattern } from "../utils/security.js";
 
 const router = express.Router();
 
@@ -68,16 +69,22 @@ router.get("/", authenticateAccesJWT, async (_req: Request, res: Response) => {
         LEFT JOIN Trady_szczegoly dt ON d.id_drogi = dt.id_drogi
         LEFT JOIN Bouldery_szczegoly db ON d.id_drogi = db.id_drogi
         WHERE 
-            ($1::TEXT IS NULL OR d.nazwa_drogi ILIKE '%' || $1 || '%')
+            ($1::TEXT IS NULL OR d.nazwa_drogi ILIKE $1)
             AND ($2::TEXT IS NULL OR COALESCE((SELECT sl_w.kurtyki FROM Skale_linowe sl_w WHERE sl_w.francuska = COALESCE(ds.skala_linowa, dt.skala_linowa)), db.skala_boulderowa) = $2)
             AND ($3::TEXT IS NULL OR d.typ_drogi = $3)
             AND ($4::TEXT IS NULL OR sek.id_sektoru = $4::INTEGER);`;
     try {
+        // Tylko pojedyncze wartości tekstowe (?a=1&a=2 albo ?a[b]=1 dałyby tablicę lub obiekt)
+        const text = (value: unknown) => (typeof value === "string" && value.length > 0 ? value : null);
+        const sectorId = text(id_sektoru);
+        if (sectorId !== null && !/^\d{1,9}$/.test(sectorId)) {
+            return res.status(400).json({ message: "Nieprawidłowe id_sektoru" });
+        }
         const values = [
-            nazwa_drogi || null,
-            skala || null,
-            typ_drogi || null,
-			id_sektoru || null
+            text(nazwa_drogi) === null ? null : likePattern(text(nazwa_drogi) as string),
+            text(skala),
+            text(typ_drogi),
+            sectorId,
         ];
         const result = await query(queryText, values);
 		
@@ -150,7 +157,7 @@ router.get("/search", authenticateAccesJWT, async (req: Request, res: Response) 
             WHERE d.nazwa_drogi ILIKE $1
             ORDER BY d.nazwa_drogi ASC
             LIMIT 50
-        `, [`%${searchQuery}%`]);
+        `, [likePattern(searchQuery)]);
         
         res.json({ routes: result.rows });
 

@@ -3,7 +3,6 @@ import express, { NextFunction, Request, Response } from "express";
 
 import helmet from "helmet";
 import cors from "cors";
-import rateLimit from "express-rate-limit";
 import swaggerJsdoc from "swagger-jsdoc";
 import swaggerUi from "swagger-ui-express";
 
@@ -11,6 +10,8 @@ import "dotenv/config";
 import pool from "./db/db.js";
 
 import { swaggerOptions } from "./config/swagger.js";
+import { apiLimiter, authLimiter, loginAccountLimiter, registerLimiter, resetEmailLimiter } from "./utils/rateLimits.js";
+import { trustProxySetting } from "./utils/security.js";
 
 import auth from "./routes/Auth.js";
 import users from "./routes/Users.js";
@@ -24,6 +25,14 @@ import sectors from "./routes/Sectors.js";
 import sync from "./routes/Sync.js";
 
 const app = express();
+
+// Za reverse proxy (nginx, Caddy): TRUST_PROXY=1 - inaczej req.ip to adres proxy i limity żądań
+// traktowałyby wszystkich użytkowników jak jeden adres
+app.set("trust proxy", trustProxySetting(process.env.TRUST_PROXY));
+
+// Nagłówki bezpieczeństwa (m.in. HSTS, X-Content-Type-Options, brak X-Powered-By)
+app.use(helmet());
+
 // CORS dotyczy tylko wersji webowej (aplikacja mobilna nie podlega CORS). CORS_ORIGINS: lista adresów
 // po przecinku, np. "https://ropesync.pl,http://localhost:8081"; bez zmiennej - dowolne źródło (rozwój lokalny).
 const corsOrigins = (process.env.CORS_ORIGINS ?? "")
@@ -32,28 +41,22 @@ const corsOrigins = (process.env.CORS_ORIGINS ?? "")
     .filter(Boolean);
 app.use(cors(corsOrigins.length > 0 ? { origin: corsOrigins } : undefined));
 
-app.use(helmet());
+// Dokumentacja API: w produkcji tylko na życzenie (API_DOCS=1) - nie podpowiada atakującemu tras
+if (process.env.NODE_ENV !== "production" || process.env.API_DOCS === "1") {
+    const swaggerDocs = swaggerJsdoc(swaggerOptions);
+    app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerDocs));
+}
 
-const limiter = rateLimit({
-    windowMs: 15 * 60 * 1000, // 15 minutes window
-    // limit 100 requests from IP in 15 minutes (testy podnoszą go przez AUTH_RATE_LIMIT_MAX)
-    max: Number(process.env.AUTH_RATE_LIMIT_MAX) || 100,
-    message: "Too many requests from your IP, try again later.",
-});
-
-const swaggerDocs = swaggerJsdoc(swaggerOptions);
-app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerDocs));
-
-// Limiter applied to auth routes
-app.use("/auth/login", limiter);
-app.use("/auth/register", limiter);
-app.use("/auth/reset-password", limiter);
-app.use("/auth/refresh", limiter);
-app.use("/auth/logout", limiter);
-
-// Przejścia niosą timeline z urządzenia - potrzebują większego limitu niż reszta API
+// Limity rozmiaru treści: przejścia niosą timeline z urządzenia, reszta API ma małe żądania
 app.use("/ascents", express.json({ limit: "1mb" }));
 app.use(express.json({ limit: "10kb" }));
+
+// Limity żądań (utils/rateLimits.ts). Po parsowaniu treści - limit na konto czyta login z body.
+app.use(apiLimiter);
+app.use("/auth", authLimiter);
+app.use("/auth/login", loginAccountLimiter);
+app.use("/auth/register", registerLimiter);
+app.use("/auth/reset-password", resetEmailLimiter);
 
 // Prosty healthcheck (bez autoryzacji) - sprawdza też połączenie z bazą
 app.get("/health", async (_req: Request, res: Response) => {

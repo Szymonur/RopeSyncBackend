@@ -10,7 +10,8 @@ services:
       POSTGRES_PASSWORD: ${DB_PASSWORD:?Ustaw DB_PASSWORD w pliku .env}
       POSTGRES_DB: ${DB_NAME:-ropesync}
     ports:
-      - "5432:5432"
+      # Tylko z tego komputera (serwer API) - baza nie może być dostępna z internetu
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
 

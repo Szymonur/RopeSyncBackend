@@ -14,6 +14,11 @@ export const testEnv = (dbPort: number): Record<string, string> => ({
     JWT_ACCESS_SECRET: "test-access-secret",
     JWT_REFRESH_SECRET: "test-refresh-secret",
     DEV_ACCOUNT_PASSWORD: DEV_PASSWORD,
-    AUTH_RATE_LIMIT_MAX: "10000",
+    // Limity żądań wyłączone w zwykłych testach (wiele logowań z jednego adresu); osobno: rateLimit.test.ts
+    RATE_LIMIT_API: "100000",
+    RATE_LIMIT_AUTH: "100000",
+    RATE_LIMIT_LOGIN_ACCOUNT: "100000",
+    RATE_LIMIT_RESET_EMAIL: "100000",
+    RATE_LIMIT_REGISTER: "100000",
     SMTP_HOST: "localhost",
 });

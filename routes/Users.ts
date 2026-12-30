@@ -2,8 +2,10 @@ import express, { Request, Response } from "express";
 import authenticateAccesJWT from "../utils/authenticateJWT.js";
 import { query } from "../db/db.js";
 import { pickHardest } from "../utils/gradeRank.js";
+import { likePattern, requireIntParam } from "../utils/security.js";
 
 const router = express.Router();
+router.param("userId", requireIntParam);
 
 const parseUserIdParam = (value: string | string[] | undefined) => {
     const val = Array.isArray(value) ? value[0] : value;
@@ -52,7 +54,7 @@ const parseUserIdParam = (value: string | string[] | undefined) => {
 router.get("/", authenticateAccesJWT, async (req: Request, res: Response) => {
     try {
         const requesterId = (req.user as any).id;
-        const phrase = ((req.query.q as string | undefined) ?? "").trim();
+        const phrase = (typeof req.query.q === "string" ? req.query.q : "").trim();
 
         if (phrase.length < 2) {
             return res.status(400).json({
@@ -81,7 +83,7 @@ router.get("/", authenticateAccesJWT, async (req: Request, res: Response) => {
                )
              ORDER BY u.login ASC
              LIMIT 25`,
-            [requesterId, `%${phrase}%`],
+            [requesterId, likePattern(phrase)],
         );
 
         return res.json({

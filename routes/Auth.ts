@@ -95,8 +95,12 @@ interface JwtPayload {
 router.post("/login", async (req: Request, res: Response) => {
     const { username, password } = req.body;
 
-    if (!username || !password) {
+    if (!username || !password || typeof username !== "string" || typeof password !== "string") {
         return res.status(400).json({ message: "Login i hasło są wymagane" });
+    }
+    // Dłuższego hasła nie da się założyć - nie liczymy dla niego argon2
+    if (password.length > PASSWORD_MAX_LENGTH || username.length > 254) {
+        return res.status(401).json({ message: "Nieprawidłowy login lub hasło" });
     }
 
     try {
@@ -315,7 +319,7 @@ router.post("/refresh", async (req: Request, res: Response) => {
 
     let userPayload: JwtPayload;
     try {
-        userPayload = jwt.verify(refreshToken, JWT_REFRESH_SECRET) as JwtPayload;
+        userPayload = jwt.verify(refreshToken, JWT_REFRESH_SECRET, { algorithms: ["HS256"] }) as JwtPayload;
     } catch {
         return res.status(403).json({ message: "Refresh Token jest nieważny lub wygasł" });
     }

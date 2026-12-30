@@ -128,6 +128,11 @@ export const resetUserPassword = async (token: string, newPassword: string) => {
     }
 };
 
+// Skrót do porównań dla nieistniejących kont (liczony raz, przy pierwszej potrzebie)
+let dummyHashPromise: Promise<string> | null = null;
+const dummyHash = () =>
+    (dummyHashPromise ??= argon2.hash(crypto.randomBytes(16).toString("hex"), { type: argon2.argon2id }));
+
 export const authenticateUser = async (login: string, password: string) => {
     const result = await query(
         "SELECT id_uzytkownika, login, haslo, sol, email, imie, nazwisko, czy_deweloper FROM Uzytkownicy WHERE login = $1 OR email = $1",
@@ -136,6 +141,8 @@ export const authenticateUser = async (login: string, password: string) => {
 
     const user = result.rows[0];
     if (!user) {
+        // Ten sam koszt co przy złym haśle - czas odpowiedzi nie zdradza, czy konto istnieje
+        await argon2.verify(await dummyHash(), password).catch(() => false);
         throw new Error("INVALID_CREDENTIALS");
     }
 

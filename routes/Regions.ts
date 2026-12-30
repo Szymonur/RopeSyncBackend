@@ -2,8 +2,10 @@ import express, { Request, Response } from "express";
 import authenticateAccesJWT from "../utils/authenticateJWT.js";
 
 import { query } from "../db/db.js";
+import { likePattern, requireIntParam } from "../utils/security.js";
 
 const router = express.Router();
+router.param("id", requireIntParam);
 
 /**
  * @openapi
@@ -45,7 +47,7 @@ router.get("/search", authenticateAccesJWT, async (req: Request, res: Response) 
         if (!searchQuery) {
             return res.json({ regions: [] });
         }
-        const result = await query("SELECT * FROM Rejony WHERE nazwa_rejonu ILIKE $1", [`%${searchQuery}%`]);
+        const result = await query("SELECT * FROM Rejony WHERE nazwa_rejonu ILIKE $1 ORDER BY nazwa_rejonu LIMIT 50", [likePattern(searchQuery)]);
         res.json({ regions: result.rows });
     } catch (error) {
         console.error("Error searching regions:", error);

@@ -4,12 +4,13 @@ import { runMigrations } from "./db/migrate.js";
 
 const PORT = process.env.PORT || 8443;
 
-// Bez sekretów JWT serwer podpisywałby tokeny wartością "undefined" - odmawiamy startu
-const missingEnv = ["JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET"].filter(
-    (name) => !process.env[name],
-);
-if (missingEnv.length > 0) {
-    console.error(`Brak wymaganych zmiennych środowiskowych: ${missingEnv.join(", ")}`);
+// Kontrola konfiguracji przed startem (utils/security.ts): bez sekretów JWT serwer podpisywałby tokeny
+// wartością "undefined"; ten sam sekret dla obu tokenów pozwoliłby użyć refresh tokenu jako access tokenu
+const { checkConfig } = await import("./utils/security.js");
+const config = checkConfig(process.env);
+for (const warning of config.warnings) console.warn(`UWAGA: ${warning}`);
+if (config.errors.length > 0) {
+    console.error(`Błędna konfiguracja: ${config.errors.join("; ")}`);
     process.exit(1);
 }
 
@@ -25,7 +26,9 @@ try {
 
 const server = app.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
-    console.log(`Documentation available at http://localhost:${PORT}/api-docs`);
+    if (process.env.NODE_ENV !== "production" || process.env.API_DOCS === "1") {
+        console.log(`Documentation available at http://localhost:${PORT}/api-docs`);
+    }
 });
 
 // Graceful shutdown: dokończ trwające zapytania, zamknij pulę połączeń

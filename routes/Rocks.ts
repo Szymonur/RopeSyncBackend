@@ -1,8 +1,10 @@
 import express, { Request, Response } from "express";
 import authenticateAccesJWT from "../utils/authenticateJWT.js";
 import { query } from "../db/db.js";
+import { likePattern, requireIntParam } from "../utils/security.js";
 
 const router = express.Router();
+router.param("id", requireIntParam);
 
 /**
  * @openapi
@@ -49,7 +51,9 @@ router.get("/search", authenticateAccesJWT, async (req: Request, res: Response) 
             FROM Skaly sk 
             JOIN Sektory s ON sk.id_sektoru = s.id_sektoru 
             WHERE sk.nazwa_skaly ILIKE $1
-        `, [`%${searchQuery}%`]);
+            ORDER BY sk.nazwa_skaly
+            LIMIT 50
+        `, [likePattern(searchQuery)]);
         res.json({ rocks: result.rows });
     } catch (error) {
         console.error("Error searching rocks:", error);

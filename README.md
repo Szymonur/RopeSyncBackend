@@ -21,7 +21,7 @@ The backend powering the RopeSync mobile app. It is responsible for handling use
 * **Security Middleware:**
   * **Helmet:** Secures HTTP headers.
   * **CORS:** for the web version; allowed origins in `CORS_ORIGINS` (comma-separated), any origin when unset (local development).
-  * **Express Rate Limit:** Protects against brute-force and DDoS attacks.
+  * **Express Rate Limit:** whole API per IP, `/auth` per IP, failed logins per account, password resets per e-mail, registrations per IP (see *Bezpieczeństwo*).
   * **Parameterized SQL queries** (`pg`) against SQL injection, input validation in every write endpoint, request body size limits.
 * **API Documentation:** Swagger (swagger-jsdoc & swagger-ui-express)
 
@@ -46,7 +46,6 @@ Required variables (example):
 
     JWT_REFRESH_SECRET=fb117903b83cb29810f87c5db3feeb925f4b405cee3eabe436f5db8f2daea74c
     JWT_ACCESS_SECRET=e1f15203147eb2f9b46f0da5fc3247f5097a459efe604460ca7ab8c1effcbb9d
-    DEV_STATIC_TOKEN=4S7GoC5ZBsvrMBBlnZSODAdG4SLn5TjZLsU0R6Q9LuY=
     PORT=8443
     FRONTEND_URL=http://localhost:8081/
     JWT_ACCESS_EXPIRATION_TIME="15m"
@@ -75,6 +74,10 @@ Required variables (example):
 
     # Opcjonalnie: dozwolone źródła wersji webowej (CORS), np. https://ropesync.pl,http://localhost:8081
     CORS_ORIGINS=
+    # Za reverse proxy (nginx, Caddy): liczba zaufanych proxy, zwykle 1
+    TRUST_PROXY=
+    # W produkcji dokumentacja API jest wyłączona; API_DOCS=1 ją włącza
+    API_DOCS=
    ```
 
 3. Start the Database (Docker):
@@ -121,6 +124,30 @@ Słownik `Skale_linowe` ma klucz w skali francuskiej (np. `6a+`) i przeliczenia 
 
 Schema changes live in `db/migrations/NNN_name.sql`. Run `npm run db:migrate` to apply the ones missing on an existing database (non-destructive, each file runs once and is recorded in `schema_migrations`). Never edit an applied migration - add a new file with a higher number.
 
+## Bezpieczeństwo
+
+| zagrożenie | ochrona | gdzie |
+|---|---|---|
+| zgadywanie haseł | limit nieudanych logowań na konto (10 / 15 min, niezależnie od adresu IP) i na adres IP (100 żądań `/auth` / 15 min); argon2id z solą; ten sam komunikat i ten sam czas odpowiedzi dla złego hasła i nieistniejącego konta | `utils/rateLimits.ts`, `services/authService.ts` |
+| przejęcie sesji, podrobione tokeny | access token 15 min, refresh token 30 dni zapisany w bazie jako skrót SHA-256 (wylogowanie i reset hasła go unieważniają), osobne sekrety dla obu tokenów (sprawdzane przy starcie), algorytm przypięty do HS256 (odrzuca `alg: none`), unikalny identyfikator każdego refresh tokenu | `routes/Auth.ts`, `utils/authenticateJWT.ts`, `utils/security.ts` |
+| SQL injection | wyłącznie zapytania z parametrami (`pg`), znaki specjalne LIKE w wyszukiwaniu escapowane, fraza obcinana do 100 znaków, wyniki ograniczone | `routes/*`, `utils/security.ts` |
+| dostęp do cudzych danych | zmiany i usuwanie tylko przez właściciela (ID użytkownika z tokenu, nie z żądania); e-mail nie jest zwracany w danych innych użytkowników | `routes/*` |
+| nieprawidłowe dane | walidacja każdego zapisu (timeline v2, pomiar, droga, przejście), limit rozmiaru treści (10 KB, przejścia 1 MB), walidacja identyfikatorów w ścieżkach, błędy bez szczegółów technicznych | `routes/*`, `app.ts` |
+| spam i proste DoS | limit całego API na adres IP (1000 / 15 min), rejestracje (20 / h na IP), prośby o reset hasła (5 / h na e-mail) | `utils/rateLimits.ts` |
+| ataki przez przeglądarkę | nagłówki helmet (HSTS, nosniff, bez X-Powered-By), CORS tylko dla adresów z `CORS_ORIGINS` | `app.ts` |
+| rozpoznanie API | dokumentacja Swagger wyłączona w produkcji | `app.ts` |
+| baza danych z internetu | PostgreSQL w Dockerze nasłuchuje tylko na `127.0.0.1` | `docker-compose.yml` |
+
+Każdy próg można zmienić zmienną środowiskową (`RATE_LIMIT_API`, `RATE_LIMIT_AUTH`, `RATE_LIMIT_LOGIN_ACCOUNT`, `RATE_LIMIT_RESET_EMAIL`, `RATE_LIMIT_REGISTER`). Liczniki są w pamięci procesu – przy kilku instancjach serwera trzeba wspólnego magazynu (np. Redis). Testy: `test/api/security.test.ts`, `test/api/rateLimit.test.ts`, `test/api/production.test.ts`, `test/unit/security.test.ts`.
+
+### Przed wdrożeniem na serwer
+
+1. `NODE_ENV=production` – serwer nie wstanie ze słabymi (krótszymi niż 32 znaki) albo jednakowymi sekretami JWT.
+2. Nowe sekrety: `openssl rand -hex 32` (osobno dla access i refresh), nowe hasło bazy i konta deweloperskiego – nie te z przykładu powyżej.
+3. HTTPS przez reverse proxy (nginx / Caddy z certyfikatem Let's Encrypt), serwer API tylko na `127.0.0.1`, `TRUST_PROXY=1`.
+4. `CORS_ORIGINS` z adresem wersji webowej.
+5. Kopie zapasowe bazy (`pg_dump`) i aktualizacje zależności (`npm audit`).
+
 ## Testy
 
 ```bash
@@ -138,6 +165,9 @@ Nie wymagają Dockera ani pliku `.env`. Każde uruchomienie startuje PostgreSQL 
 | `test/api/catalog.test.ts` | pełna i różnicowa synchronizacja katalogu, nagrobki usuniętych wierszy, zgodność ze starszą aplikacją, słowniki wycen i stylów |
 | `test/api/routes.test.ts` | dodawanie dróg: deterministyczne ID, idempotencja, ścianki (tylko Sport), walidacja |
 | `test/api/ascents.test.ts` | przejścia z timeline v2 i pomiarem, przejścia ręczne, reguła stylu (odpadnięcie/blok), odrzucenie starego formatu, idempotencja, jedna sesja = jedno przejście, odtworzenie po reinstalacji i usuwanie |
-| `test/unit/*.test.ts` | walidacja timeline v2 i pomiaru, ID drogi (wspólny wektor z aplikacją), kolejność wycen |
+| `test/api/security.test.ts` | podrobione, wygasłe i źle podane tokeny, próby SQL injection i wzorców LIKE, za duże żądania, nieprawidłowe parametry, nagłówki bezpieczeństwa |
+| `test/api/rateLimit.test.ts` | blokada konta po nieudanych logowaniach, limity resetu hasła i rejestracji |
+| `test/api/production.test.ts` | tryb produkcyjny: ukryta dokumentacja, CORS tylko z listy |
+| `test/unit/*.test.ts` | walidacja timeline v2 i pomiaru, ID drogi (wspólny wektor z aplikacją), kolejność wycen, kontrola konfiguracji |
 
 `TEST_VERBOSE=1 npm test` pokazuje wyjście seeda.
