@@ -7,7 +7,7 @@
 const ROMAN: Record<string, number> = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6 };
 
 const rankSingle = (grade: string): number => {
-    const kurtyka = /^(VI|IV|V|III|II|I)(?:\.(\d))?([+-])?$/.exec(grade);
+    const kurtyka = /^(VI|IV|V|III|II|I)(?:\.(\d{1,2}))?([+-])?$/.exec(grade);
     if (kurtyka) {
         const base = ROMAN[kurtyka[1]] + (kurtyka[2] ? Number(kurtyka[2]) : 0);
         const modifier = kurtyka[3] === "+" ? 3 : kurtyka[3] === "-" ? -3 : 0;

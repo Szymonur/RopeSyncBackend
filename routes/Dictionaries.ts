@@ -57,11 +57,11 @@ router.get("/styles", authenticateAccesJWT, async (_req: Request, res: Response)
 router.get("/grades", authenticateAccesJWT, async (_req: Request, res: Response) => {
     try {
         const [rope, boulder] = await Promise.all([
-            query("SELECT francuska, kurtyki, yds FROM Skale_linowe WHERE francuska <> 'grade' ORDER BY francuska"),
+            query("SELECT francuska, kurtyki, yds FROM Skale_linowe WHERE francuska <> 'grade' AND francuska NOT LIKE '%/%' ORDER BY francuska"),
             query("SELECT font, hueco, krakowska_boulderowa FROM Skale_boulderowe ORDER BY font"),
         ]);
         // Kolejność od najłatwiejszej - wspólna reguła porządku wycen (utils/gradeRank.ts)
-        const ropeSorted = [...rope.rows].sort((a, b) => gradeRank(a.kurtyki) - gradeRank(b.kurtyki));
+        const ropeSorted = [...rope.rows].sort((a, b) => gradeRank(a.francuska) - gradeRank(b.francuska));
         return res.json({ rope: ropeSorted, boulder: boulder.rows });
     } catch (error) {
         console.error("List grades error:", error);
