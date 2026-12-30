@@ -111,8 +111,11 @@ router.post("/login", async (req: Request, res: Response) => {
             expiresIn: JWT_ACCESS_EXPIRATION_TIME,
         });
 
+        // jwtid: każde logowanie dostaje inny token - bez niego dwa logowania w tej samej sekundzie
+        // (np. dwa urządzenia) dzieliłyby token, a wylogowanie jednego kończyłoby sesję drugiego
         const refreshToken = jwt.sign(payload, JWT_REFRESH_SECRET, {
             expiresIn: JWT_REFRESH_EXPIRATION_TIME,
+            jwtid: crypto.randomUUID(),
         });
 
 

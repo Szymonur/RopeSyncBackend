@@ -117,3 +117,24 @@ Słownik `Skale_linowe` ma klucz w skali francuskiej (np. `6a+`) i przeliczenia 
 ### Database migrations
 
 Schema changes live in `db/migrations/NNN_name.sql`. Run `npm run db:migrate` to apply the ones missing on an existing database (non-destructive, each file runs once and is recorded in `schema_migrations`). Never edit an applied migration - add a new file with a higher number.
+
+## Testy
+
+```bash
+npm test          # wszystkie testy (vitest)
+npm run check     # sprawdzenie typów (tsc) + testy
+npm run test:watch
+```
+
+Nie wymagają Dockera ani pliku `.env`. Każde uruchomienie startuje PostgreSQL w pamięci ([PGlite](https://pglite.dev)) wystawiony na porcie TCP, zakłada schemat (`db/schema.postgres.sql`), wykonuje migracje, seed (`db/seedData.ts`) i dodaje testową ściankę (`db/addGym.ts`) – dokładnie tak jak przy przygotowaniu bazy deweloperskiej. Backend łączy się z nią zwykłym sterownikiem `pg`, a testy odpytują API przez HTTP (supertest) bez otwierania portu (aplikacja w `app.ts`, serwer w `index.ts`).
+
+| plik | zakres |
+|---|---|
+| `test/api/health.test.ts` | połączenie z bazą, 404, wymaganie tokenu |
+| `test/api/auth.test.ts` | logowanie (zwykłe i deweloperskie konto), rejestracja i walidacja, odświeżanie, wylogowanie, niezależne sesje dwóch urządzeń, reset hasła (mail przechwycony) |
+| `test/api/catalog.test.ts` | pełna i różnicowa synchronizacja katalogu, nagrobki usuniętych wierszy, zgodność ze starszą aplikacją, słowniki wycen i stylów |
+| `test/api/routes.test.ts` | dodawanie dróg: deterministyczne ID, idempotencja, ścianki (tylko Sport), walidacja |
+| `test/api/ascents.test.ts` | przejścia z timeline v2 i pomiarem, przejścia ręczne, reguła stylu (odpadnięcie/blok), odrzucenie starego formatu, idempotencja, jedna sesja = jedno przejście, odtworzenie po reinstalacji i usuwanie |
+| `test/unit/*.test.ts` | walidacja timeline v2 i pomiaru, ID drogi (wspólny wektor z aplikacją), kolejność wycen |
+
+`TEST_VERBOSE=1 npm test` pokazuje wyjście seeda.
