@@ -386,9 +386,13 @@ router.post("/", authenticateAccesJWT, async (req: Request, res: Response) => {
             : "RP";
 
     // Timeline: brak (przejście ręczne) albo format v2 z urządzenia
+    // Telefon wysyła timeline jako tekst JSON z lokalnej bazy (ręczne przejście = "{}")
     let timeline: TimelineV2 | null = null;
-    if (!isEmptyTimeline(timeline_data)) {
-        const parsed = typeof timeline_data === "string" ? safeJson(timeline_data) : timeline_data;
+    const parsed = typeof timeline_data === "string" ? safeJson(timeline_data) : timeline_data;
+    if (typeof timeline_data === "string" && timeline_data.trim() !== "" && parsed === null) {
+        return res.status(400).json({ message: "timeline_data: niepoprawny JSON" });
+    }
+    if (!isEmptyTimeline(parsed)) {
         const timelineError = validateTimeline(parsed);
         if (timelineError) {
             return res.status(400).json({ message: `timeline_data: ${timelineError}` });
