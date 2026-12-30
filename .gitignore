@@ -144,3 +144,6 @@ vite.config.ts.timestamp-*
 
 server.cert
 server.key
+
+# macOS
+.DS_Store

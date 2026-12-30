@@ -13,16 +13,16 @@ The backend powering the RopeSync mobile app. It is responsible for handling use
 
 ## 🛠 Tech Stack
 
-* **Environment:** Node.js with TypeScript (tsx / ts-node)
+* **Environment:** Node.js with TypeScript (tsx)
 * **Framework:** Express.js (v5)
 * **Database:** PostgreSQL (using the raw `pg` driver)
 * **Authentication & Cryptography:** JSON Web Tokens (JWT), Argon2
 * **Mailing:** Nodemailer
 * **Security Middleware:**
   * **Helmet:** Secures HTTP headers.
-  * **CORS:** Restricts cross-origin resource sharing.
+  * **CORS:** for the web version; allowed origins in `CORS_ORIGINS` (comma-separated), any origin when unset (local development).
   * **Express Rate Limit:** Protects against brute-force and DDoS attacks.
-  * **XSS Clean & HPP:** Input sanitization to prevent Cross-Site Scripting and HTTP Parameter Pollution.
+  * **Parameterized SQL queries** (`pg`) against SQL injection, input validation in every write endpoint, request body size limits.
 * **API Documentation:** Swagger (swagger-jsdoc & swagger-ui-express)
 
 ## 🚀 Getting Started
@@ -72,6 +72,9 @@ Required variables (example):
 
     # Hasło konta deweloperskiego "developer" zakładanego przez db:seed (min. 8 znaków)
     DEV_ACCOUNT_PASSWORD=
+
+    # Opcjonalnie: dozwolone źródła wersji webowej (CORS), np. https://ropesync.pl,http://localhost:8081
+    CORS_ORIGINS=
    ```
 
 3. Start the Database (Docker):

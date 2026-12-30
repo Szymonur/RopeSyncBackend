@@ -24,7 +24,13 @@ import sectors from "./routes/Sectors.js";
 import sync from "./routes/Sync.js";
 
 const app = express();
-app.use(cors());
+// CORS dotyczy tylko wersji webowej (aplikacja mobilna nie podlega CORS). CORS_ORIGINS: lista adresów
+// po przecinku, np. "https://ropesync.pl,http://localhost:8081"; bez zmiennej - dowolne źródło (rozwój lokalny).
+const corsOrigins = (process.env.CORS_ORIGINS ?? "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+app.use(cors(corsOrigins.length > 0 ? { origin: corsOrigins } : undefined));
 
 app.use(helmet());
 
