@@ -6,30 +6,78 @@ const hashToken = (token: string) =>
     crypto.createHash("sha256").update(token).digest("hex");
 
 // Rejestruje wydany refresh token. Bez wpisu w tej tabeli token nie pozwoli odświeżyć sesji.
-export const saveRefreshToken = async (token: string, userId: number, expiresAt: Date) => {
+// family: rodzina tokenów jednego logowania (przy rotacji ta sama, przy nowym logowaniu - nowa).
+export const saveRefreshToken = async (token: string, userId: number, expiresAt: Date, family?: string) => {
     // Przy okazji sprzątamy wygasłe tokeny tego użytkownika
     await query(
         "DELETE FROM Tokeny_odswiezania WHERE id_uzytkownika = $1 AND wygasa < now()",
         [userId],
     );
     await query(
-        `INSERT INTO Tokeny_odswiezania (token_hash, id_uzytkownika, wygasa)
-         VALUES ($1, $2, $3)
+        `INSERT INTO Tokeny_odswiezania (token_hash, id_uzytkownika, wygasa, rodzina)
+         VALUES ($1, $2, $3, COALESCE($4::UUID, gen_random_uuid()))
          ON CONFLICT (token_hash) DO NOTHING`,
-        [hashToken(token), userId, expiresAt],
+        [hashToken(token), userId, expiresAt, family ?? null],
     );
 };
 
-export const isRefreshTokenActive = async (token: string) => {
-    const result = await query(
-        "SELECT 1 FROM Tokeny_odswiezania WHERE token_hash = $1 AND wygasa > now()",
+// Tolerancja na ponowienie odświeżenia (odpowiedź serwera zgubiona w słabym zasięgu): w tym czasie
+// zużyty token może posłużyć jeszcze raz bez alarmu. Później ponowne użycie = wyciek tokenu.
+const reuseGraceSeconds = () => {
+    const value = Number(process.env.REFRESH_REUSE_GRACE_S);
+    return Number.isFinite(value) && value >= 0 ? value : 30;
+};
+
+export type RotationResult =
+    | { status: "ok"; userId: number; family: string }
+    | { status: "invalid" }
+    | { status: "reused"; userId: number };
+
+// Zużywa refresh token przy odświeżeniu sesji (rotacja). Wywołujący wydaje potem nowy token z tej samej rodziny.
+//  ok      - token aktywny (albo ponowienie w tolerancji) -> można wydać nowy,
+//  invalid - nieznany, wygasły albo unieważniony (wylogowanie, reset hasła),
+//  reused  - zużyty token użyty ponownie po czasie tolerancji: cała rodzina (sesja) zostaje unieważniona.
+export const rotateRefreshToken = async (token: string): Promise<RotationResult> => {
+    const client = await pool.connect();
+    try {
+        await client.query("BEGIN");
+        const found = await client.query(
+            `SELECT id_uzytkownika, rodzina, wygasa > now() AS aktywny,
+                    uzyty IS NOT NULL AS zuzyty,
+                    uzyty > now() - make_interval(secs => $2) AS w_tolerancji
+             FROM Tokeny_odswiezania WHERE token_hash = $1 FOR UPDATE`,
+            [hashToken(token), reuseGraceSeconds()],
+        );
+        const row = found.rows[0];
+        let result: RotationResult;
+        if (!row || !row.aktywny) {
+            result = { status: "invalid" };
+        } else if (row.zuzyty && !row.w_tolerancji) {
+            await client.query("DELETE FROM Tokeny_odswiezania WHERE rodzina = $1", [row.rodzina]);
+            result = { status: "reused", userId: row.id_uzytkownika };
+        } else {
+            if (!row.zuzyty) {
+                await client.query("UPDATE Tokeny_odswiezania SET uzyty = now() WHERE token_hash = $1", [hashToken(token)]);
+            }
+            result = { status: "ok", userId: row.id_uzytkownika, family: row.rodzina };
+        }
+        await client.query("COMMIT");
+        return result;
+    } catch (error) {
+        await client.query("ROLLBACK").catch(() => undefined);
+        throw error;
+    } finally {
+        client.release();
+    }
+};
+
+// Wylogowanie: unieważnia całą rodzinę tokenu - działa też ze starszym (już zrotowanym) tokenem
+export const revokeRefreshToken = async (token: string) => {
+    await query(
+        `DELETE FROM Tokeny_odswiezania
+         WHERE rodzina = (SELECT rodzina FROM Tokeny_odswiezania WHERE token_hash = $1)`,
         [hashToken(token)],
     );
-    return (result.rowCount ?? 0) > 0;
-};
-
-export const revokeRefreshToken = async (token: string) => {
-    await query("DELETE FROM Tokeny_odswiezania WHERE token_hash = $1", [hashToken(token)]);
 };
 
 export const registerUser = async (userData: {

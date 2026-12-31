@@ -6,7 +6,7 @@ import {
     registerUser,
     resetUserPassword,
     saveRefreshToken,
-    isRefreshTokenActive,
+    rotateRefreshToken,
     revokeRefreshToken,
 } from "../services/authService.js";
 import { query } from "../db/db.js";
@@ -27,8 +27,9 @@ const isValidUsername = (value: unknown): value is string =>
 const isShortText = (value: unknown, max: number): value is string =>
     typeof value === "string" && value.trim().length > 0 && value.length <= max;
 
-const JWT_ACCESS_EXPIRATION_TIME = process.env.JWT_ACCESS_EXPIRATION_TIME as any;
-const JWT_REFRESH_EXPIRATION_TIME = process.env.JWT_REFRESH_EXPIRATION_TIME as any;
+// Czas ważności tokenów: z .env albo domyślnie 15 min / 30 dni (bez wartości logowanie kończyło się błędem 500)
+const JWT_ACCESS_EXPIRATION_TIME = (process.env.JWT_ACCESS_EXPIRATION_TIME || "15m") as any;
+const JWT_REFRESH_EXPIRATION_TIME = (process.env.JWT_REFRESH_EXPIRATION_TIME || "30d") as any;
 const JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET as any;
 const JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET as any;
 
@@ -92,6 +93,20 @@ interface JwtPayload {
  *       500:
  *         description: Server error during login
  */
+// Nowy refresh token zapisany w bazie. family: przy rotacji rodzina poprzedniego tokenu, przy logowaniu - nowa.
+// jwtid: każdy token jest inny - bez niego dwa logowania w tej samej sekundzie (np. dwa urządzenia)
+// dostałyby identyczny token, a wylogowanie jednego kończyłoby sesję drugiego.
+const issueRefreshToken = async (payload: { id: number; username: string }, userId: number, family?: string) => {
+    const refreshToken = jwt.sign(payload, JWT_REFRESH_SECRET, {
+        expiresIn: JWT_REFRESH_EXPIRATION_TIME,
+        jwtid: crypto.randomUUID(),
+    });
+    const exp = (jwt.decode(refreshToken) as { exp?: number } | null)?.exp;
+    const expiresAt = exp ? new Date(exp * 1000) : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    await saveRefreshToken(refreshToken, userId, expiresAt, family);
+    return refreshToken;
+};
+
 router.post("/login", async (req: Request, res: Response) => {
     const { username, password } = req.body;
 
@@ -115,25 +130,7 @@ router.post("/login", async (req: Request, res: Response) => {
             expiresIn: JWT_ACCESS_EXPIRATION_TIME,
         });
 
-        // jwtid: każde logowanie dostaje inny token - bez niego dwa logowania w tej samej sekundzie
-        // (np. dwa urządzenia) dzieliłyby token, a wylogowanie jednego kończyłoby sesję drugiego
-        const refreshToken = jwt.sign(payload, JWT_REFRESH_SECRET, {
-            expiresIn: JWT_REFRESH_EXPIRATION_TIME,
-            jwtid: crypto.randomUUID(),
-        });
-
-
-        // Rejestrujemy refresh token - tylko zarejestrowany token pozwala odświeżyć sesję
-
-        const refreshPayload = jwt.decode(refreshToken) as { exp?: number } | null;
-
-        const refreshExpiresAt = refreshPayload?.exp
-
-            ? new Date(refreshPayload.exp * 1000)
-
-            : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-
-        await saveRefreshToken(refreshToken, Number(user.id), refreshExpiresAt);
+        const refreshToken = await issueRefreshToken(payload, Number(user.id));
 
         console.log(`LOGIN: User [${user.username}] login successfully`);
 
@@ -153,6 +150,7 @@ router.post("/login", async (req: Request, res: Response) => {
             console.log(`LOGIN ERROR: ${error.message}`);
             return res.status(401).json({ message: "Nieprawidłowy login lub hasło" });
         }
+        console.error("Login error:", error);
         res.status(500).json({ message: "Błąd serwera podczas logowania" });
     }
 });
@@ -289,8 +287,8 @@ router.post("/register", async (req: Request, res: Response) => {
  *   post:
  *     tags:
  *       - Auth
- *     summary: Refresh access token
- *     description: Provides a new access token using a valid refresh token.
+ *     summary: Odświeżenie sesji (rotacja refresh tokenu)
+ *     description: Zwraca nowy access token i NOWY refresh token; przekazany refresh token zostaje zużyty. Klient musi zapisać nowy refresh token. Ponowne użycie zużytego tokenu po 30 s (REFRESH_REUSE_GRACE_S) unieważnia całą sesję danego logowania.
  *     requestBody:
  *       required: true
  *       content:
@@ -304,7 +302,16 @@ router.post("/register", async (req: Request, res: Response) => {
  *                 type: string
  *     responses:
  *       200:
- *         description: Returns a new access token
+ *         description: Nowa para tokenów
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 accessToken:
+ *                   type: string
+ *                 refreshToken:
+ *                   type: string
  *       401:
  *         description: Refresh token is missing
  *       403:
@@ -325,18 +332,21 @@ router.post("/refresh", async (req: Request, res: Response) => {
     }
 
     try {
-        // Token musi być zarejestrowany (nie wylogowany, nie unieważniony resetem hasła)
-        if (!(await isRefreshTokenActive(refreshToken))) {
+        // Rotacja: token musi być zarejestrowany i niezużyty (nie wylogowany, nie unieważniony resetem
+        // hasła). Zużyty token użyty ponownie = wyciek - unieważniamy całą sesję tego logowania.
+        const rotation = await rotateRefreshToken(refreshToken);
+        if (rotation.status === "reused") {
+            console.warn(`SECURITY: ponowne użycie zużytego refresh tokenu (użytkownik ${rotation.userId}) - sesja unieważniona`);
+        }
+        if (rotation.status !== "ok") {
             return res.status(403).json({ message: "Refresh Token jest nieważny lub wygasł" });
         }
 
-        const newAccessToken = jwt.sign(
-            { id: userPayload.id, username: userPayload.username },
-            JWT_ACCESS_SECRET,
-            { expiresIn: JWT_ACCESS_EXPIRATION_TIME },
-        );
+        const payload = { id: Number(userPayload.id), username: userPayload.username };
+        const newAccessToken = jwt.sign(payload, JWT_ACCESS_SECRET, { expiresIn: JWT_ACCESS_EXPIRATION_TIME });
+        const newRefreshToken = await issueRefreshToken(payload, rotation.userId, rotation.family);
 
-        return res.json({ accessToken: newAccessToken });
+        return res.json({ accessToken: newAccessToken, refreshToken: newRefreshToken });
     } catch (error) {
         console.error("Refresh token error:", error);
         return res.status(500).json({ message: "Błąd serwera podczas odświeżania sesji" });

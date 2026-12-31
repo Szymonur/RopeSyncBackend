@@ -126,7 +126,7 @@ Schema changes live in `db/migrations/NNN_name.sql`. Run `npm run db:migrate` to
 | zagrożenie | ochrona | gdzie |
 |---|---|---|
 | zgadywanie haseł | limit nieudanych logowań na konto (10 / 15 min, niezależnie od adresu IP) i na adres IP (100 żądań `/auth` / 15 min); argon2id z solą; ten sam komunikat i ten sam czas odpowiedzi dla złego hasła i nieistniejącego konta | `utils/rateLimits.ts`, `services/authService.ts` |
-| przejęcie sesji, podrobione tokeny | access token 15 min, refresh token 30 dni zapisany w bazie jako skrót SHA-256 (wylogowanie i reset hasła go unieważniają), osobne sekrety dla obu tokenów (sprawdzane przy starcie), algorytm przypięty do HS256 (odrzuca `alg: none`), unikalny identyfikator każdego refresh tokenu | `routes/Auth.ts`, `utils/authenticateJWT.ts`, `utils/security.ts` |
+| przejęcie sesji, podrobione tokeny | access token 15 min, refresh token 30 dni zapisany w bazie jako skrót SHA-256, **rotowany przy każdym odświeżeniu** (ponowne użycie zużytego tokenu po 30 s tolerancji unieważnia całą sesję danego logowania; wylogowanie i reset hasła też ją unieważniają), osobne sekrety dla obu tokenów (sprawdzane przy starcie), algorytm przypięty do HS256 (odrzuca `alg: none`), unikalny identyfikator każdego refresh tokenu | `routes/Auth.ts`, `utils/authenticateJWT.ts`, `utils/security.ts` |
 | SQL injection | wyłącznie zapytania z parametrami (`pg`), znaki specjalne LIKE w wyszukiwaniu escapowane, fraza obcinana do 100 znaków, wyniki ograniczone | `routes/*`, `utils/security.ts` |
 | dostęp do cudzych danych | zmiany i usuwanie tylko przez właściciela (ID użytkownika z tokenu, nie z żądania); e-mail nie jest zwracany w danych innych użytkowników | `routes/*` |
 | nieprawidłowe dane | walidacja każdego zapisu (timeline v2, pomiar, droga, przejście), limit rozmiaru treści (10 KB, przejścia 1 MB), walidacja identyfikatorów w ścieżkach, błędy bez szczegółów technicznych | `routes/*`, `app.ts` |
@@ -164,6 +164,7 @@ Nie wymagają Dockera ani pliku `.env`. Każde uruchomienie startuje PostgreSQL 
 | `test/api/ascents.test.ts` | przejścia z timeline v2 i pomiarem, przejścia ręczne, reguła stylu (odpadnięcie/blok), odrzucenie starego formatu, idempotencja, jedna sesja = jedno przejście, odtworzenie po reinstalacji i usuwanie |
 | `test/api/security.test.ts` | podrobione, wygasłe i źle podane tokeny, próby SQL injection i wzorców LIKE, za duże żądania, nieprawidłowe parametry, nagłówki bezpieczeństwa |
 | `test/api/rateLimit.test.ts` | blokada konta po nieudanych logowaniach, limity resetu hasła i rejestracji |
+| `test/api/rotation.test.ts` | rotacja refresh tokenów: nowa para przy każdym odświeżeniu, wykrycie wycieku (ponowne użycie), tolerancja na ponowienie, wylogowanie starszym tokenem |
 | `test/api/production.test.ts` | tryb produkcyjny: ukryta dokumentacja, CORS tylko z listy |
 | `test/unit/*.test.ts` | walidacja timeline v2 i pomiaru, ID drogi (wspólny wektor z aplikacją), kolejność wycen, kontrola konfiguracji |
 
