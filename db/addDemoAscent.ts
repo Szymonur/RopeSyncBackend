@@ -76,7 +76,7 @@ const run = async () => {
     await pool.query(
         `INSERT INTO Przejscia (id_przejscia, data, timeline_data, notatka, id_uzytkownika, nazwa_stylu, id_drogi)
          VALUES ($1, CURRENT_DATE, $2, $3, $4, 'AF', $5)`,
-        [id, timeline, "Przejście pokazowe (dane sztuczne)", user.rows[0].id_uzytkownika, route.rows[0].id_drogi],
+        [id, timeline, "Przejście pokazowe", user.rows[0].id_uzytkownika, route.rows[0].id_drogi],
     );
     console.log(`Dodano przejście ${id} na drodze "${route.rows[0].nazwa_drogi}" dla ${login}`);
 };
