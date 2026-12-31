@@ -63,11 +63,8 @@ Required variables (example):
     SMTP_PORT=465
     SMTP_USER=resend
     SMTP_PASS=
-    EMAIL_FROM="RopeSync" <no-reply@szymonurban.com>
-
-    RESEND_API=
-
-    SMTPSecure = 'tls'
+    # Cała wartość w apostrofach - inaczej docker compose nie przeczyta pliku .env
+    EMAIL_FROM='"RopeSync" <no-reply@szymonurban.com>'
 
     # Hasło konta deweloperskiego "developer" zakładanego przez db:seed (min. 8 znaków)
     DEV_ACCOUNT_PASSWORD=
