@@ -97,15 +97,19 @@ router.get("/catalog", authenticateAccesJWT, async (req: Request, res: Response)
         await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
 
         const meta = await client.query(
-            "SELECT now() AS now, (SELECT wersja::TEXT FROM Katalog_wersja WHERE id = 1) AS wersja",
+            `SELECT now() AS now,
+                    (SELECT wersja::TEXT FROM Katalog_wersja WHERE id = 1) AS wersja,
+                    (SELECT identyfikator::TEXT FROM Instancja_bazy WHERE id = 1) AS instancja`,
         );
         const cursor = new Date(meta.rows[0].now).toISOString();
         const version: string | null = meta.rows[0].wersja;
+        // Identyfikator bazy - inny po jej resecie; aplikacja porzuca wtedy kursor i pobiera pełny katalog
+        const instanceId: string | null = meta.rows[0].instancja;
 
         // Starsza aplikacja: bez zmian od jej wersji -> nic nie wysyłamy
         if (!since && legacyVersion !== null && legacyVersion === version) {
             await client.query("COMMIT");
-            return res.json({ mode: "unchanged", changed: false, version, cursor });
+            return res.json({ mode: "unchanged", changed: false, version, cursor, instanceId });
         }
 
         const tables: Record<string, unknown[]> = {};
@@ -134,6 +138,7 @@ router.get("/catalog", authenticateAccesJWT, async (req: Request, res: Response)
             changed: true,
             version,
             cursor,
+            instanceId,
             tables,
             deleted,
         });

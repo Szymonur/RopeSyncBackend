@@ -3,6 +3,7 @@
 -- Drop tables in reverse order of dependencies
 -- Tabele tworzone przez migracje (db/migrations) - po ich usunięciu db:init wykona migracje od nowa
 DROP TABLE IF EXISTS schema_migrations;
+DROP TABLE IF EXISTS Instancja_bazy;
 DROP TABLE IF EXISTS Usuniete_przejscia;
 DROP TABLE IF EXISTS Katalog_wersja;
 DROP TABLE IF EXISTS Katalog_usuniete;

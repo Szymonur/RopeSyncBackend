@@ -136,6 +136,7 @@ export const swaggerOptions: Options = {
                     properties: {
                         mode: { type: "string", enum: ["full", "delta", "unchanged"] },
                         cursor: { type: "string", format: "date-time" },
+                        instanceId: { type: "string", format: "uuid", description: "Identyfikator bazy - zmienia się po jej resecie; klient porzuca wtedy kursory" },
                         version: { type: "string" },
                         tables: {
                             type: "object",

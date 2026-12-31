@@ -58,6 +58,14 @@ describe("synchronizacja katalogu (GET /sync/catalog)", () => {
         expect(res.body).toMatchObject({ mode: "unchanged", changed: false });
     });
 
+    it("identyfikator instancji bazy: ten sam w katalogu i w przejściach, stały między zapytaniami", async () => {
+        const a = await api().get("/sync/catalog").query({ version: "x" }).set(auth(session));
+        const b = await api().get("/ascents/changes").set(auth(session));
+        expect(a.body.instanceId).toMatch(/^[0-9a-f-]{36}$/);
+        expect(b.body.instanceId).toBe(a.body.instanceId);
+        expect((await api().get("/sync/catalog").set(auth(session))).body.instanceId).toBe(a.body.instanceId);
+    });
+
     it("nieprawidłowy kursor -> 400", async () => {
         expect((await api().get("/sync/catalog").query({ since: "wczoraj" }).set(auth(session))).status).toBe(400);
     });

@@ -213,8 +213,11 @@ router.get("/changes", authenticateAccesJWT, async (req: Request, res: Response)
 
     try {
         // Kursor pobieramy PRZED odczytem zmian - nic nie wypadnie między kolejnymi synchronizacjami
-        const nowResult = await query("SELECT now() AS now");
+        const nowResult = await query(
+            "SELECT now() AS now, (SELECT identyfikator::TEXT FROM Instancja_bazy WHERE id = 1) AS instancja",
+        );
         const cursor = new Date(nowResult.rows[0].now).toISOString();
+        const instanceId: string | null = nowResult.rows[0].instancja;
 
         const changed = await query(
             `SELECT
@@ -244,6 +247,7 @@ router.get("/changes", authenticateAccesJWT, async (req: Request, res: Response)
             ascents: changed.rows,
             deletedIds: deleted.rows.map((row) => row.id_przejscia),
             cursor,
+            instanceId,
         });
     } catch (error) {
         console.error("Ascent changes error:", error);
