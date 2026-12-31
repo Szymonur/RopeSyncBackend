@@ -12,6 +12,13 @@ import {
 import { query } from "../db/db.js";
 import { validateEmail } from "../utils/vadidateEmail.js";
 import { sendResetPasswordEmail } from "../services/emailService.js";
+import {
+    clearRefreshCookie,
+    isWebClient,
+    originAllowed,
+    readRefreshCookie,
+    setRefreshCookie,
+} from "../utils/refreshCookie.js";
 
 const router = express.Router();
 
@@ -46,7 +53,15 @@ interface JwtPayload {
  *     tags:
  *       - Auth
  *     summary: User login
- *     description: Authenticates a user and returns access and refresh tokens along with user profile.
+ *     description: Authenticates a user and returns access and refresh tokens along with user profile. Z nagłówkiem X-Client web refresh token trafia do ciasteczka HttpOnly i nie ma go w treści.
+ *     parameters:
+ *       - in: header
+ *         name: X-Client
+ *         required: false
+ *         schema:
+ *           type: string
+ *           enum: [web]
+ *         description: "web = wersja przeglądarkowa: refresh token w ciasteczku HttpOnly rs_refresh (Path=/auth, SameSite=Strict) zamiast w treści; wymagany nagłówek Origin z CORS_ORIGINS"
  *     requestBody:
  *       required: true
  *       content:
@@ -104,7 +119,7 @@ const issueRefreshToken = async (payload: { id: number; username: string }, user
     const exp = (jwt.decode(refreshToken) as { exp?: number } | null)?.exp;
     const expiresAt = exp ? new Date(exp * 1000) : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
     await saveRefreshToken(refreshToken, userId, expiresAt, family);
-    return refreshToken;
+    return { refreshToken, expiresAt };
 };
 
 router.post("/login", async (req: Request, res: Response) => {
@@ -130,13 +145,17 @@ router.post("/login", async (req: Request, res: Response) => {
             expiresIn: JWT_ACCESS_EXPIRATION_TIME,
         });
 
-        const refreshToken = await issueRefreshToken(payload, Number(user.id));
+        const { refreshToken, expiresAt } = await issueRefreshToken(payload, Number(user.id));
 
         console.log(`LOGIN: User [${user.username}] login successfully`);
 
+        // Wersja webowa: refresh token tylko w ciasteczku HttpOnly, niedostępny dla skryptów strony
+        const web = isWebClient(req);
+        if (web) setRefreshCookie(res, refreshToken, expiresAt);
+
         res.json({
             accessToken,
-            refreshToken,
+            ...(web ? {} : { refreshToken }),
             userId: user.id,
             username: user.username,
             firstName: user.firstName,
@@ -288,15 +307,22 @@ router.post("/register", async (req: Request, res: Response) => {
  *     tags:
  *       - Auth
  *     summary: Odświeżenie sesji (rotacja refresh tokenu)
- *     description: Zwraca nowy access token i NOWY refresh token; przekazany refresh token zostaje zużyty. Klient musi zapisać nowy refresh token. Ponowne użycie zużytego tokenu po 30 s (REFRESH_REUSE_GRACE_S) unieważnia całą sesję danego logowania.
+ *     description: Zwraca nowy access token i NOWY refresh token; przekazany refresh token zostaje zużyty. Klient musi zapisać nowy refresh token. Ponowne użycie zużytego tokenu po 30 s (REFRESH_REUSE_GRACE_S) unieważnia całą sesję danego logowania. Wersja webowa (X-Client web) wysyła token w ciasteczku i dostaje nowy w ciasteczku, w treści tylko accessToken.
+ *     parameters:
+ *       - in: header
+ *         name: X-Client
+ *         required: false
+ *         schema:
+ *           type: string
+ *           enum: [web]
+ *         description: "web = wersja przeglądarkowa: refresh token w ciasteczku HttpOnly rs_refresh (Path=/auth, SameSite=Strict) zamiast w treści; wymagany nagłówek Origin z CORS_ORIGINS"
  *     requestBody:
- *       required: true
+ *       required: false
  *       content:
  *         application/json:
  *           schema:
  *             type: object
- *             required:
- *               - refreshToken
+ *             description: Aplikacja mobilna - wymagany refreshToken; wersja webowa - bez treści
  *             properties:
  *               refreshToken:
  *                 type: string
@@ -318,7 +344,13 @@ router.post("/register", async (req: Request, res: Response) => {
  *         description: Refresh token is invalid or expired
  */
 router.post("/refresh", async (req: Request, res: Response) => {
-    const { refreshToken } = req.body ?? {};
+    const web = isWebClient(req);
+    // Wersja webowa: token z ciasteczka, tylko z dozwolonej strony (ochrona przed CSRF)
+    if (web && !originAllowed(req)) {
+        return res.status(403).json({ message: "Niedozwolone źródło żądania" });
+    }
+    const bodyToken = req.body?.refreshToken;
+    const refreshToken = web ? readRefreshCookie(req) : bodyToken;
 
     if (!refreshToken || typeof refreshToken !== "string") {
         return res.status(401).json({ message: "Brak Refresh Tokena" });
@@ -328,6 +360,7 @@ router.post("/refresh", async (req: Request, res: Response) => {
     try {
         userPayload = jwt.verify(refreshToken, JWT_REFRESH_SECRET, { algorithms: ["HS256"] }) as JwtPayload;
     } catch {
+        if (web) clearRefreshCookie(res);
         return res.status(403).json({ message: "Refresh Token jest nieważny lub wygasł" });
     }
 
@@ -339,14 +372,19 @@ router.post("/refresh", async (req: Request, res: Response) => {
             console.warn(`SECURITY: ponowne użycie zużytego refresh tokenu (użytkownik ${rotation.userId}) - sesja unieważniona`);
         }
         if (rotation.status !== "ok") {
+            if (web) clearRefreshCookie(res);
             return res.status(403).json({ message: "Refresh Token jest nieważny lub wygasł" });
         }
 
         const payload = { id: Number(userPayload.id), username: userPayload.username };
         const newAccessToken = jwt.sign(payload, JWT_ACCESS_SECRET, { expiresIn: JWT_ACCESS_EXPIRATION_TIME });
-        const newRefreshToken = await issueRefreshToken(payload, rotation.userId, rotation.family);
+        const issued = await issueRefreshToken(payload, rotation.userId, rotation.family);
 
-        return res.json({ accessToken: newAccessToken, refreshToken: newRefreshToken });
+        if (web) {
+            setRefreshCookie(res, issued.refreshToken, issued.expiresAt);
+            return res.json({ accessToken: newAccessToken });
+        }
+        return res.json({ accessToken: newAccessToken, refreshToken: issued.refreshToken });
     } catch (error) {
         console.error("Refresh token error:", error);
         return res.status(500).json({ message: "Błąd serwera podczas odświeżania sesji" });
@@ -360,7 +398,15 @@ router.post("/refresh", async (req: Request, res: Response) => {
  *     tags:
  *       - Auth
  *     summary: Wylogowanie
- *     description: Unieważnia przekazany refresh token (usuwa jego skrót z Tokeny_odswiezania). Zawsze odpowiada 200, także dla nieznanego tokenu.
+ *     description: Unieważnia przekazany refresh token (usuwa jego skrót z Tokeny_odswiezania). Zawsze odpowiada 200, także dla nieznanego tokenu. Wersja webowa (X-Client web) - token z ciasteczka, ciasteczko usuwane.
+ *     parameters:
+ *       - in: header
+ *         name: X-Client
+ *         required: false
+ *         schema:
+ *           type: string
+ *           enum: [web]
+ *         description: "web = wersja przeglądarkowa: refresh token w ciasteczku HttpOnly rs_refresh (Path=/auth, SameSite=Strict) zamiast w treści; wymagany nagłówek Origin z CORS_ORIGINS"
  *     security: []
  *     requestBody:
  *       content:
@@ -375,7 +421,11 @@ router.post("/refresh", async (req: Request, res: Response) => {
  *         description: Wylogowano
  */
 router.post("/logout", async (req: Request, res: Response) => {
-    const { refreshToken } = req.body ?? {};
+    const web = isWebClient(req);
+    // Wylogowanie z obcej strony nie unieważnia sesji (CSRF) - odpowiedź jak zwykle 200
+    const trusted = !web || originAllowed(req);
+    const refreshToken = web ? (trusted ? readRefreshCookie(req) : null) : req.body?.refreshToken;
+    if (web && trusted) clearRefreshCookie(res);
     if (typeof refreshToken === "string" && refreshToken.length > 0) {
         try {
             await revokeRefreshToken(refreshToken);

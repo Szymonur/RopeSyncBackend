@@ -28,7 +28,7 @@ export const checkConfig = (env: NodeJS.ProcessEnv): { errors: string[]; warning
         errors.push("JWT_ACCESS_SECRET i JWT_REFRESH_SECRET muszą być różne");
     }
     if (production && !env.CORS_ORIGINS) {
-        warnings.push("Brak CORS_ORIGINS - wersja webowa przyjmie żądania z dowolnej strony");
+        warnings.push("Brak CORS_ORIGINS - wersja webowa przyjmie żądania (także odświeżanie sesji z ciasteczka) z dowolnej strony");
     }
     if (production && !env.TRUST_PROXY) {
         warnings.push("Brak TRUST_PROXY - za reverse proxy (nginx, Caddy) limity żądań widzą wszystkich jako jeden adres");

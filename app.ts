@@ -12,6 +12,7 @@ import pool from "./db/db.js";
 import { swaggerOptions } from "./config/swagger.js";
 import { apiLimiter, authLimiter, loginAccountLimiter, registerLimiter, resetEmailLimiter } from "./utils/rateLimits.js";
 import { trustProxySetting } from "./utils/security.js";
+import { allowedOrigins } from "./utils/refreshCookie.js";
 
 import auth from "./routes/Auth.js";
 import users from "./routes/Users.js";
@@ -35,11 +36,10 @@ app.use(helmet());
 
 // CORS dotyczy tylko wersji webowej (aplikacja mobilna nie podlega CORS). CORS_ORIGINS: lista adresów
 // po przecinku, np. "https://ropesync.pl,http://localhost:8081"; bez zmiennej - dowolne źródło (rozwój lokalny).
-const corsOrigins = (process.env.CORS_ORIGINS ?? "")
-    .split(",")
-    .map((origin) => origin.trim())
-    .filter(Boolean);
-app.use(cors(corsOrigins.length > 0 ? { origin: corsOrigins } : undefined));
+// credentials: wersja webowa wysyła ciasteczko z refresh tokenem (utils/refreshCookie.ts). Przy credentials
+// nie wolno odpowiadać "*", więc bez listy odbijamy źródło żądania (tylko rozwój lokalny).
+const corsOrigins = allowedOrigins();
+app.use(cors({ origin: corsOrigins.length > 0 ? corsOrigins : true, credentials: true }));
 
 // Dokumentacja API: w produkcji tylko na życzenie (API_DOCS=1) - nie podpowiada atakującemu tras
 if (process.env.NODE_ENV !== "production" || process.env.API_DOCS === "1") {
