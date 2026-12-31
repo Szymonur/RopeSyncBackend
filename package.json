@@ -13,6 +13,7 @@
         "db:migrate": "tsx db/migrate.ts",
         "db:seed": "tsx db/seedData.ts",
         "db:add-gym": "tsx db/addGym.ts",
+        "db:demo-ascent": "tsx db/addDemoAscent.ts",
         "test:watch": "vitest",
         "check": "tsc --noEmit && vitest run"
     },
