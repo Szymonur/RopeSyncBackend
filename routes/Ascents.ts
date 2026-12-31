@@ -192,6 +192,10 @@ router.get("/count", authenticateAccesJWT, async (req: Request, res: Response) =
  *                 cursor:
  *                   type: string
  *                   format: date-time
+ *                 instanceId:
+ *                   type: string
+ *                   format: uuid
+ *                   description: Identyfikator bazy - zmienia się po jej resecie; klient porzuca wtedy kursor
  *       400:
  *         description: Nieprawidłowy kursor
  *       401:
