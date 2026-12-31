@@ -1,7 +1,8 @@
 // Przejście pokazowe z czytelnym Heightline'em (dane sztuczne, do zrzutów ekranu w pracy).
 //   npm run db:demo-ascent -- <login> ["fragment nazwy drogi"]
-// Zdarzenia: 3 wpinki, krótka lina, odpadnięcie i blok, co najmniej 1,8 m od siebie
-// (przy domyślnej skali osi czasu 45 px/m karty nie nachodzą na siebie).
+// Zdarzenia: 3 wpinki, krótka lina, odpadnięcie i blok, zwykle 1,8 m od siebie (przy domyślnej
+// skali osi 45 px/m karty się mieszczą). Wyjątek: odpadnięcie 0,6 m nad wpinką - ich karty
+// nachodziłyby na siebie, więc oś przesuwa wyższą kartę w górę i łączy ją kreską z jej wysokością.
 // Po uruchomieniu wystarczy synchronizacja w aplikacji (przeciągnięcie listy przejść).
 import "dotenv/config";
 import { randomUUID } from "node:crypto";
@@ -12,7 +13,7 @@ const [, , login, routeQuery] = process.argv;
 
 // Punkty przebiegu wysokości [s, m]; profil 1 Hz powstaje przez interpolację liniową
 const KEYPOINTS: [number, number][] = [
-    [0, 0], [20, 2.6], [23, 2.6], [38, 4.4], [41, 4.4], [55, 6.2], [58, 6.2],
+    [0, 0], [20, 2.6], [23, 2.6], [38, 4.4], [41, 4.4], [60, 7.4], [63, 7.4],
     [75, 8.0], [77, 5.6], [85, 5.6], [100, 8.0], [115, 9.8], [160, 9.8],
     [178, 11.6], [181, 11.6], [205, 14.0], [215, 14.0], [245, 0], [250, 0],
 ];
@@ -40,12 +41,12 @@ const buildTimeline = (): TimelineV2 => {
         maxForceN: 3150,
         anchor: { tS: 205, heightM: 14.0 },
         events: [
-            { type: "clip", tStartS: 20, tEndS: 23, heightM: 2.6, confidence: 0.94 },
-            { type: "shortRope", tStartS: 38, tEndS: 41, heightM: 4.4, confidence: 0.81 },
-            { type: "clip", tStartS: 55, tEndS: 58, heightM: 6.2, confidence: 0.91 },
+            { type: "clip", tStartS: 20, tEndS: 23, heightM: 2.6, peakForceN: 420, confidence: 0.94 },
+            { type: "shortRope", tStartS: 38, tEndS: 41, heightM: 4.4, peakForceN: 640, confidence: 0.81 },
+            { type: "clip", tStartS: 60, tEndS: 63, heightM: 7.4, peakForceN: 380, confidence: 0.91 },
             { type: "fall", tStartS: 75, tEndS: 77, heightM: 8.0, peakForceN: 3150, fallDistanceM: 2.4, confidence: 0.97 },
             { type: "block", tStartS: 115, tEndS: 160, heightM: 9.8, peakForceN: 780, confidence: 0.88 },
-            { type: "clip", tStartS: 178, tEndS: 181, heightM: 11.6, confidence: 0.93 },
+            { type: "clip", tStartS: 178, tEndS: 181, heightM: 11.6, peakForceN: 450, confidence: 0.93 },
         ],
         profile,
     };
