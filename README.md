@@ -163,7 +163,9 @@ Zmiany schematu są w `db/migrations/NNN_nazwa.sql`. Serwer przy starcie (oraz `
 | dostęp do cudzych danych | zmiany i usuwanie tylko przez właściciela (ID użytkownika z tokenu, nie z żądania); e-mail nie jest zwracany w danych innych użytkowników | `routes/*` |
 | nieprawidłowe dane | walidacja każdego zapisu (timeline v2, pomiar, droga, przejście), limit rozmiaru treści (10 KB, przejścia 1 MB), walidacja identyfikatorów w ścieżkach, błędy bez szczegółów technicznych | `routes/*`, `app.ts` |
 | spam i proste DoS | limit całego API na adres IP (1000 / 15 min), rejestracje (20 / h na IP), prośby o reset hasła (5 / h na e-mail) | `utils/rateLimits.ts` |
-| ataki przez przeglądarkę | nagłówki helmet (HSTS, nosniff, bez X-Powered-By), CORS tylko dla adresów z `CORS_ORIGINS` | `app.ts` |
+| kradzież sesji z przeglądarki (XSS) | wersja webowa (nagłówek `X-Client: web`) dostaje refresh token wyłącznie w ciasteczku `HttpOnly` (`Secure` w produkcji, `SameSite=Strict`, `Path=/auth`), niedostępnym dla skryptów strony; access token trzyma tylko w pamięci karty; aplikacja mobilna – w magazynie systemowym | `utils/refreshCookie.ts`, `routes/Auth.ts` |
+| CSRF (podszycie się pod użytkownika z obcej strony) | `SameSite=Strict`, własny nagłówek `X-Client` (z obcej strony wymaga zgody CORS), odświeżanie i wylogowanie z ciasteczkiem tylko z nagłówkiem `Origin` z `CORS_ORIGINS` | `utils/refreshCookie.ts` |
+| ataki przez przeglądarkę | nagłówki helmet (HSTS, nosniff, bez X-Powered-By), CORS tylko dla adresów z `CORS_ORIGINS` (z `credentials` dla ciasteczka sesji) | `app.ts` |
 | rozpoznanie API | dokumentacja Swagger wyłączona w produkcji | `app.ts` |
 | baza danych z internetu | PostgreSQL w Dockerze nasłuchuje tylko na `127.0.0.1` | `docker-compose.yml` |
 
@@ -174,7 +176,7 @@ Każdy próg można zmienić zmienną środowiskową (`RATE_LIMIT_API`, `RATE_LI
 1. `NODE_ENV=production` – serwer nie wstanie ze słabymi (krótszymi niż 32 znaki) albo jednakowymi sekretami JWT.
 2. Nowe sekrety: `openssl rand -hex 32` (osobno dla access i refresh), nowe hasło bazy i konta deweloperskiego – nie te z przykładu powyżej.
 3. HTTPS przez reverse proxy (nginx / Caddy z certyfikatem Let's Encrypt), serwer API tylko na `127.0.0.1`, `TRUST_PROXY=1`.
-4. `CORS_ORIGINS` z adresem wersji webowej.
+4. `CORS_ORIGINS` z adresem wersji webowej. Wersja webowa i API muszą być w tej samej domenie (np. `ropesync.pl` i `api.ropesync.pl`) – ciasteczko sesji ma `SameSite=Strict` i przeglądarka nie wyśle go między różnymi domenami.
 5. Kopie zapasowe bazy (`pg_dump`) i aktualizacje zależności (`npm audit`).
 
 ## Testy
@@ -198,6 +200,7 @@ Nie wymagają Dockera ani pliku `.env`. Każde uruchomienie startuje PostgreSQL 
 | `test/api/rateLimit.test.ts` | blokada konta po nieudanych logowaniach, limity resetu hasła i rejestracji |
 | `test/api/users.test.ts` | profil innej osoby: dane publiczne bez e-maila, liczniki i stan obserwowania, statystyki z serwera, 404 |
 | `test/api/rotation.test.ts` | rotacja refresh tokenów: nowa para przy każdym odświeżeniu, wykrycie wycieku (ponowne użycie), tolerancja na ponowienie, wylogowanie starszym tokenem |
+| `test/api/webCookie.test.ts` | wersja webowa: refresh token tylko w ciasteczku HttpOnly (atrybuty, brak tokenu w treści), rotacja przez ciasteczko, odrzucenie obcego `Origin` (CSRF), wylogowanie usuwa ciasteczko, CORS z credentials, aplikacja mobilna bez zmian |
 | `test/api/production.test.ts` | tryb produkcyjny: ukryta dokumentacja, CORS tylko z listy |
 | `test/unit/*.test.ts` | walidacja timeline v2 i pomiaru, ID drogi (wspólny wektor z aplikacją), kolejność wycen, kontrola konfiguracji |
 
