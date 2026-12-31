@@ -513,7 +513,7 @@ router.post("/reset-password/confirm", async (req: Request, res: Response) => {
             case "EXPIRED_TOKEN":
                 return res.status(400).json({ message: "Link do resetu hasła wygasł. Wygeneruj nową prośbę." });
             case "FAILED_UPDATE_USER_PASSWORD":
-                return res.status(404).json({ message: "Konto powiązane with tym linkiem już nie istnieje." });
+                return res.status(404).json({ message: "Konto powiązane z tym linkiem już nie istnieje." });
             default:
                 return res.status(500).json({ message: "Wystąpił nieoczekiwany błąd serwera. Spróbuj ponownie później." });
         }
