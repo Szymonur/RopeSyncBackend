@@ -369,8 +369,8 @@ router.get("/me/followers", authenticateAccesJWT, async (req: Request, res: Resp
  *   get:
  *     tags:
  *       - Users
- *     summary: Get user profile by ID
- *     description: Returns the profile of a specific user.
+ *     summary: Profil użytkownika
+ *     description: Publiczne dane innego użytkownika (bez e-maila) do ekranu profilu - liczniki obserwacji i to, czy zalogowany go obserwuje. Statystyki przejść - GET /users/{userId}/stats.
  *     security:
  *       - bearerAuth: []
  *     parameters:
@@ -390,7 +390,16 @@ router.get("/me/followers", authenticateAccesJWT, async (req: Request, res: Resp
  *                 message:
  *                   type: string
  *                 user:
- *                   $ref: '#/components/schemas/User'
+ *                   type: object
+ *                   properties:
+ *                     id: { type: integer }
+ *                     username: { type: string }
+ *                     firstName: { type: string }
+ *                     lastName: { type: string }
+ *                     followersCount: { type: integer }
+ *                     followingCount: { type: integer }
+ *                     isFollowing: { type: boolean }
+ *                     isMe: { type: boolean }
  *       401:
  *         description: Unauthorized
  *       404:
@@ -402,9 +411,15 @@ router.get("/:userId", authenticateAccesJWT, async (req: Request, res: Response)
     try {
         const userId = req.params.userId;
 
+        const requesterId = Number((req.user as any).id);
+        // Profil innej osoby: dane publiczne (bez e-maila), liczniki obserwacji i to, czy ją obserwuję
         const result = await query(
-            "SELECT id_uzytkownika, login, imie, nazwisko FROM Uzytkownicy WHERE id_uzytkownika = $1",
-            [userId],
+            `SELECT u.id_uzytkownika, u.login, u.imie, u.nazwisko,
+                    (SELECT COUNT(*) FROM Obserwacje WHERE id_obserwowanego = u.id_uzytkownika)::INT AS obserwujacy,
+                    (SELECT COUNT(*) FROM Obserwacje WHERE id_obserwujacego = u.id_uzytkownika)::INT AS obserwowani,
+                    EXISTS (SELECT 1 FROM Obserwacje WHERE id_obserwujacego = $2 AND id_obserwowanego = u.id_uzytkownika) AS obserwuje
+             FROM Uzytkownicy u WHERE u.id_uzytkownika = $1`,
+            [userId, requesterId],
         );
 
         const user = result.rows[0];
@@ -420,6 +435,10 @@ router.get("/:userId", authenticateAccesJWT, async (req: Request, res: Response)
                 username: user.login,
                 firstName: user.imie,
                 lastName: user.nazwisko,
+                followersCount: user.obserwujacy,
+                followingCount: user.obserwowani,
+                isFollowing: user.obserwuje,
+                isMe: user.id_uzytkownika === requesterId,
             },
         });
     } catch (error) {
@@ -590,6 +609,7 @@ router.get("/:userId/stats", authenticateAccesJWT, async (req: Request, res: Res
         const candidates = await query(
             `SELECT
                 p.id_przejscia,
+                p.id_uzytkownika,
                 p.data::TEXT AS data,
                 p.nazwa_stylu,
                 d.id_drogi,

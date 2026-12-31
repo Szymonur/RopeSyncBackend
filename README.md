@@ -164,6 +164,7 @@ Nie wymagają Dockera ani pliku `.env`. Każde uruchomienie startuje PostgreSQL 
 | `test/api/ascents.test.ts` | przejścia z timeline v2 i pomiarem, przejścia ręczne, reguła stylu (odpadnięcie/blok), odrzucenie starego formatu, idempotencja, jedna sesja = jedno przejście, odtworzenie po reinstalacji i usuwanie |
 | `test/api/security.test.ts` | podrobione, wygasłe i źle podane tokeny, próby SQL injection i wzorców LIKE, za duże żądania, nieprawidłowe parametry, nagłówki bezpieczeństwa |
 | `test/api/rateLimit.test.ts` | blokada konta po nieudanych logowaniach, limity resetu hasła i rejestracji |
+| `test/api/users.test.ts` | profil innej osoby: dane publiczne bez e-maila, liczniki i stan obserwowania, statystyki z serwera, 404 |
 | `test/api/rotation.test.ts` | rotacja refresh tokenów: nowa para przy każdym odświeżeniu, wykrycie wycieku (ponowne użycie), tolerancja na ponowienie, wylogowanie starszym tokenem |
 | `test/api/production.test.ts` | tryb produkcyjny: ukryta dokumentacja, CORS tylko z listy |
 | `test/unit/*.test.ts` | walidacja timeline v2 i pomiaru, ID drogi (wspólny wektor z aplikacją), kolejność wycen, kontrola konfiguracji |
