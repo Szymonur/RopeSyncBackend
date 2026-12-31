@@ -1,46 +1,65 @@
-# 🧗‍♂️ RopeSync - Backend REST API
+# RopeSync – backend (REST API)
 
-The backend powering the RopeSync mobile app. It is responsible for handling user authentication, managing the climbing route database, the social system (following users), and persisting statistics and telemetry data from hardware devices. Built with a strong focus on data security and performance.
+Serwer aplikacji RopeSync: uwierzytelnianie, katalog dróg wspinaczkowych, dziennik przejść z danymi z urządzenia pomiarowego, statystyki i funkcje społecznościowe (obserwowanie, feed, reakcje). Część systemu „System do monitorowania i analizy aktywności wspinaczkowych” (praca inżynierska, Politechnika Poznańska).
 
-## ✨ API Features
+## Funkcje API
 
-* **Authentication (JWT):** Generation and verification of Access and Refresh tokens. Passwords are securely hashed using the modern Argon2 algorithm.
-* **User Management:** Registration and login flows.
-* **Password Reset:** Generates secure, expiring tokens and sends email notifications with reset links.
-* **Community:** Endpoints for following other users and fetching aggregated activity feeds.
-* **Route Database:** API for querying regions, sectors, and climbing routes.
-* **Ascents & Statistics:** Persists both manual ascent logs and hardware-enriched data (ESP32 telemetry including falls and clips) to user profiles.
+| obszar | trasy | opis |
+|---|---|---|
+| uwierzytelnianie | `/auth/*` | rejestracja, logowanie, odświeżanie sesji z rotacją refresh tokenów, wylogowanie, reset hasła e-mailem |
+| użytkownicy | `/users/*` | własny profil, profil innej osoby, wyszukiwanie, obserwowanie, feed obserwowanych, statystyki |
+| katalog | `/regions`, `/sectors`, `/rocks`, `/routes` | rejony, sektory, skały, drogi i sztuczne ścianki; dodawanie dróg przez użytkowników |
+| przejścia | `/ascents/*` | zapis przejścia z przebiegiem z urządzenia (`timeline_data` v2) i podsumowaniem pomiaru, reakcje, usuwanie |
+| synchronizacja | `/sync/catalog`, `/ascents/changes` | różnicowa synchronizacja katalogu i przejść z aplikacją offline-first |
+| słowniki | `/dictionaries/*` | style przejścia, wyceny (francuska ↔ Kurtyka ↔ YDS) |
+| powiadomienia | `/notifications` | reakcje na przejścia użytkownika |
 
-## 🛠 Tech Stack
+Pełna dokumentacja tras (Swagger): `http://localhost:8443/api-docs` po uruchomieniu serwera (w produkcji wyłączona, `API_DOCS=1` ją włącza).
 
-* **Environment:** Node.js with TypeScript (tsx)
-* **Framework:** Express.js (v5)
-* **Database:** PostgreSQL (using the raw `pg` driver)
-* **Authentication & Cryptography:** JSON Web Tokens (JWT), Argon2
-* **Mailing:** Nodemailer
-* **Security Middleware:**
-  * **Helmet:** Secures HTTP headers.
-  * **CORS:** for the web version; allowed origins in `CORS_ORIGINS` (comma-separated), any origin when unset (local development).
-  * **Express Rate Limit:** whole API per IP, `/auth` per IP, failed logins per account, password resets per e-mail, registrations per IP (see *Bezpieczeństwo*).
-  * **Parameterized SQL queries** (`pg`) against SQL injection, input validation in every write endpoint, request body size limits.
-* **API Documentation:** Swagger (swagger-jsdoc & swagger-ui-express)
+## Technologie
 
-## 🚀 Getting Started
+| obszar | biblioteka |
+|---|---|
+| środowisko | Node.js, TypeScript (tsx) |
+| serwer | Express 5 |
+| baza danych | PostgreSQL 16 (Docker), sterownik `pg` z zapytaniami parametryzowanymi, migracje SQL w `db/migrations` |
+| uwierzytelnianie | JSON Web Tokens (access 15 min, refresh 30 dni z rotacją), argon2id |
+| poczta | Nodemailer (SMTP) |
+| bezpieczeństwo | helmet, CORS, express-rate-limit, walidacja danych wejściowych – szczegóły w sekcji *Bezpieczeństwo* |
+| dokumentacja | Swagger (swagger-jsdoc, swagger-ui-express) |
+| testy | Vitest, supertest, PGlite (PostgreSQL w pamięci) |
 
-### Prerequisites
-* Node.js
-* PostgreSQL (running locally or via Docker)
+## Struktura
 
-### Installation & Setup
-1. Clone the repository:
+```
+index.ts            start serwera: kontrola konfiguracji, migracje, nasłuch
+app.ts              aplikacja Express: nagłówki, CORS, limity żądań, trasy, obsługa błędów
+routes/             trasy API (z opisem Swagger w komentarzach)
+services/           uwierzytelnianie (tokeny, hasła), poczta
+utils/              walidacja timeline v2 i pomiaru, ID dróg, kolejność wycen, limity żądań, bezpieczeństwo
+db/                 schemat, migracje, seed (Sokoliki), skrypt dodawania ścianek
+config/             konfiguracja Swaggera
+docs/               format timeline_data v2
+test/               testy API (test/api) i jednostkowe (test/unit)
+```
+
+## Uruchomienie
+
+### Wymagania
+
+- Node.js 20+,
+- Docker (PostgreSQL z `docker-compose.yml`) – albo własny PostgreSQL 16 na porcie z `DB_PORT`.
+
+### Instalacja
+
+1. Repozytorium i zależności:
    ```bash
    git clone https://github.com/Szymonur/RopeSyncBackend.git
    cd RopeSyncBackend
    npm install
    ```
 
-2. Configure your environment. Create a .env file in the root directory based on your setup.
-Required variables (example):
+2. Plik `.env` w katalogu projektu (przykład – sekrety i hasła wygeneruj własne, np. `openssl rand -hex 32`):
    ```bash
     NODE_ENV=development 
 
@@ -77,30 +96,41 @@ Required variables (example):
     API_DOCS=
    ```
 
-3. Start the Database (Docker):
-    Spin up the PostgreSQL container in the background using Docker Compose:
+3. Baza danych w Dockerze (nasłuchuje tylko na `127.0.0.1`; jeśli port 5432 zajmuje lokalny PostgreSQL, wyłącz go albo zmień port w `docker-compose.yml` i `DB_PORT`):
    ```bash
-   docker-compose up -d
-   ```
-    
-3. Initialize the database schema and seed mock data:
-   ```bash
-   npm run db:init      # schemat bazowy + migracje (UWAGA: kasuje dane)
-   npm run db:seed
+   docker compose up -d
    ```
 
-4. Start the development server:  
+4. Schemat, migracje i dane przykładowe:
+   ```bash
+   npm run db:init      # schemat bazowy + wszystkie migracje (UWAGA: kasuje dane)
+   npm run db:seed      # drogi z Sokolików, konta testowe (hasło Password1!), konto developer
+   npm run db:add-gym -- "Karma Dębiec" "Polska" 52.38 16.92   # opcjonalnie: sztuczna ścianka
+   ```
+
+5. Serwer deweloperski (przy starcie wykonuje brakujące migracje):
    ```bash
    npm run dev
+   curl http://localhost:8443/health    # {"status":"ok"}
    ```
 
-## API Documentation
+## Model danych
 
-Detailed API documentation generated by Swagger is available once the application is running at:
-   ```bash
-   http://localhost:8443/api-docs
-   ```
+Najważniejsze tabele (schemat: `db/schema.postgres.sql`, zmiany: `db/migrations`):
 
+| tabela | zawartość |
+|---|---|
+| `Uzytkownicy` | konta (argon2id + sól), flaga `czy_deweloper` |
+| `Obserwacje`, `Reakcje` | kto kogo obserwuje, reakcje na przejścia (powiadomienia) |
+| `Rejony` → `Sektory` → `Skaly` → `Drogi` | katalog; rejon z flagą `czy_sztuczny` to ścianka; szczegóły dróg w `Drogi_sportowe_szczegoly`, `Trady_szczegoly`, `Bouldery_szczegoly` |
+| `Skale_linowe`, `Skale_boulderowe`, `Style_przejscia` | słowniki wycen i stylów |
+| `Przejscia` | przejście użytkownika: droga, data, styl, notatka, `timeline_data` (Heightline v2) |
+| `Pomiary_wyciagow` | podsumowanie sesji pomiarowej z urządzenia (1 sesja = 1 przejście) |
+| `Tokeny_odswiezania` | skróty refresh tokenów, rodziny tokenów (rotacja), znacznik zużycia |
+| `Tokeny_resetu` | jednorazowe tokeny resetu hasła (15 min) |
+| `Katalog_usuniete`, `Usuniete_przejscia`, `Instancja_bazy` | nagrobki usuniętych wierszy i identyfikator bazy dla synchronizacji różnicowej |
+
+## Szczegóły
 
 ### Konto deweloperskie i ścianki
 
@@ -113,13 +143,15 @@ Słownik `Skale_linowe` ma klucz w skali francuskiej (np. `6a+`) i przeliczenia 
 
 ### Synchronizacja z aplikacją mobilną
 
-* Przejścia: `GET /ascents/changes?since=<kursor>` – zmienione przejścia (z `timeline_data` i `pomiar`) i ID usuniętych.
-* Katalog dróg: `GET /sync/catalog?since=<kursor>` – tylko zmienione wiersze i klucze usuniętych (nagrobki w `Katalog_usuniete`), bez `since` – pełny katalog.
+* Przejścia: `GET /ascents/changes?since=<kursor>` – zmienione przejścia (z `timeline_data` i `pomiar`) i ID usuniętych; bez `since` – komplet przejść użytkownika.
+* Katalog dróg: `GET /sync/catalog?since=<kursor>` – tylko zmienione wiersze i klucze usuniętych (nagrobki w `Katalog_usuniete`, utrzymywane triggerami); bez `since` – pełny katalog.
+* Obie odpowiedzi zawierają `instanceId` – identyfikator bazy, nowy po `db:init`. Aplikacja po jego zmianie porzuca kursory i pobiera wszystko od nowa.
+* Drogi dodane w telefonie mają ID wyliczone z nazw skały i drogi (SHA-256, `utils/routeId.ts`), więc ponowne wysłanie jest idempotentne.
 * Format danych z urządzenia: [docs/timeline-format.md](docs/timeline-format.md).
 
-### Database migrations
+### Migracje
 
-Schema changes live in `db/migrations/NNN_name.sql`. Run `npm run db:migrate` to apply the ones missing on an existing database (non-destructive, each file runs once and is recorded in `schema_migrations`). Never edit an applied migration - add a new file with a higher number.
+Zmiany schematu są w `db/migrations/NNN_nazwa.sql`. Serwer przy starcie (oraz `npm run db:migrate`) wykonuje brakujące pliki, każdy raz, w osobnej transakcji, z wpisem w `schema_migrations`. Wykonanej migracji nie edytuje się – dodaje się nowy plik z wyższym numerem.
 
 ## Bezpieczeństwo
 
